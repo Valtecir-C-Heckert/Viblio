@@ -107,5 +107,40 @@ class SocialFeaturesTest {
         assertTrue(s1.notificationBody().contains("2 novas mensagens"))
         assertTrue(s1.notificationBody().contains("1 pedido de amizade"))
         assertTrue(s1.notificationBody().contains("1 convite de clube"))
+        assertEquals(3, s1.clubsTotal)
+        assertEquals("clubs", s1.targetTab())
+        assertEquals("friends", SocialSummary(friendRequests = 1).targetTab())
+        assertEquals("feed", SocialSummary().targetTab())
+    }
+
+    @Test
+    fun socialNotifierPicksClubWithMostUnreadMessagesAndCover() {
+        fun clubRow(id: String, name: String, unread: Int, cover: String, status: String = "active", state: String = "reading") =
+            JsonObject().apply {
+                addProperty("id", id)
+                addProperty("name", name)
+                addProperty("status", status)
+                addProperty("state", state)
+                addProperty("unread_count", unread)
+                add("book", JsonObject().apply {
+                    addProperty("title", "Livro $name")
+                    addProperty("cover", cover)
+                })
+            }
+
+        val payload = JsonObject().apply {
+            add("items", JsonArray().apply {
+                add(clubRow("c1", "Sem Novas", 0, "/v1/clubs/c1/proposals/p1/cover"))
+                add(clubRow("c2", "Clube Sci-Fi", 1, ""))
+                add(clubRow("c3", "Clube Fantasia", 3, "/v1/clubs/c3/proposals/p3/cover"))
+            })
+        }
+        val picked = SocialNotifier.pickNotificationClub(payload)
+        assertNotNull(picked)
+        assertEquals("c3", picked?.clubId)
+        assertEquals("Clube Fantasia", picked?.clubName)
+        assertEquals("Livro Clube Fantasia", picked?.bookTitle)
+        assertEquals("/v1/clubs/c3/proposals/p3/cover", picked?.coverPath)
+        assertEquals(3, picked?.unreadCount)
     }
 }

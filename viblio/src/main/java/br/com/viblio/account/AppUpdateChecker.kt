@@ -342,7 +342,7 @@ object AppUpdateChecker {
     private const val KEY_APK_URL = "apk_url"
     private const val KEY_APK_NAME = "apk_name"
     private const val KEY_SUMS_URL = "sums_url"
-    internal const val AUTO_CHECK_INTERVAL_MS = 30L * 60L * 1000L
+    internal const val AUTO_CHECK_INTERVAL_MS = 5L * 60L * 1000L
 
     fun shouldAutoCheck(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
         val last = context.applicationContext.getSharedPreferences(PREFS_UPDATE, Context.MODE_PRIVATE)

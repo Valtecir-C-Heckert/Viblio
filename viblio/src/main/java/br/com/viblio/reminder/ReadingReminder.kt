@@ -28,6 +28,9 @@ class ReadingReminderReceiver : BroadcastReceiver() {
             if (ReadingReminder.isEnabled(appCtx)) {
                 ReadingReminder.scheduleNext(appCtx)
             }
+            if (SocialNotifier.isEnabled(appCtx)) {
+                SocialNotifier.schedule(appCtx)
+            }
             return
         }
         if (!ReadingReminder.isEnabled(appCtx)) return
@@ -152,9 +155,11 @@ object ReadingReminder {
             android.app.Notification.Builder(context)
         }
         val notif = builder
-            .setSmallIcon(R.drawable.viblio_launcher_fg)
+            .setSmallIcon(R.drawable.ic_viblio_notification)
             .setContentTitle("Hora da leitura")
             .setContentText(body)
+            .setStyle(android.app.Notification.BigTextStyle().bigText(body))
+            .setShowWhen(true)
             .setAutoCancel(true)
             .setContentIntent(pi)
             .build()

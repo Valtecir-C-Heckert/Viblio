@@ -48,8 +48,17 @@ class ViblioActivity : Activity() {
     private val navigationCovers=java.util.concurrent.Executors.newSingleThreadExecutor()
     private val socialSummaryWorker=java.util.concurrent.Executors.newSingleThreadExecutor()
     @Volatile private var socialSummaryConn:br.com.viblio.account.AccountConnection?=null
-    private var socialBadgeCount=0
+    private var socialSummary=br.com.viblio.reminder.SocialSummary()
+    private val socialBadgeCount get()=socialSummary.total
     private var lastSummaryFetchMs=0L
+    private val socialSummaryPoll=object:Runnable {
+        override fun run() {
+            if(!stopped && !isDestroyed && ::accounts.isInitialized && accounts.signedIn) {
+                refreshSocialSummary(force=true)
+                root.postDelayed(this, 45_000L)
+            }
+        }
+    }
     private var stopped=false
     private var needsRender=false
     private var started=false
@@ -59,7 +68,11 @@ class ViblioActivity : Activity() {
     private fun refreshSocialSummary(force:Boolean=false) {
         if(!::accounts.isInitialized || isDestroyed) return
         if(!accounts.signedIn) {
-            if(socialBadgeCount!=0){socialBadgeCount=0;if(!stopped && !needsLogin())render()}
+            if(socialSummary.total!=0){
+                socialSummary=br.com.viblio.reminder.SocialSummary()
+                if(::friends.isInitialized) friends.updateSocialSummary(socialSummary)
+                if(!stopped && !needsLogin())render()
+            }
             return
         }
         val now=System.currentTimeMillis()
@@ -67,17 +80,25 @@ class ViblioActivity : Activity() {
         lastSummaryFetchMs=now
         val expectedProfile=br.com.centralcasa.books.LibraryProfiles.database(this)
         val appCtx=applicationContext
+        val currentlyInFriends=tab=="friends"
+        val currentlyInClubs=currentlyInFriends && ::friends.isInitialized && friends.isViewingClubs
         socialSummaryWorker.execute {
             val summary=br.com.viblio.reminder.SocialNotifier.fetchSummaryBlocking(appCtx){ socialSummaryConn=it }
             socialSummaryConn=null
             if(summary==null) return@execute
+            if(!currentlyInFriends && br.com.viblio.reminder.SocialNotifier.isEnabled(appCtx)) {
+                br.com.viblio.reminder.SocialNotifier.maybeNotifyWithCoverBlocking(appCtx, summary) { socialSummaryConn=it }
+                socialSummaryConn=null
+            }
             root.post {
                 if(!isDestroyed && accounts.signedIn && br.com.centralcasa.books.LibraryProfiles.database(this)==expectedProfile){
-                    if(tab=="friends") br.com.viblio.reminder.SocialNotifier.markSeen(this,summary)
-                    if(socialBadgeCount!=summary.total){
-                        socialBadgeCount=summary.total
-                        if(!stopped && !needsLogin()) render()
+                    if(tab=="friends" && (summary.clubsTotal==0 || (::friends.isInitialized && friends.isViewingClubs) || currentlyInClubs)) {
+                        br.com.viblio.reminder.SocialNotifier.markSeen(this,summary)
                     }
+                    val prev=socialSummary
+                    socialSummary=summary
+                    if(::friends.isInitialized) friends.updateSocialSummary(summary)
+                    if(prev.total!=summary.total && !stopped && !needsLogin()) render()
                 }
             }
         }
@@ -680,7 +701,7 @@ class ViblioActivity : Activity() {
     }
     private fun reloadProfile() {
         themeBookKey=null;ui.readingColor(null);saveIntroCoverColor(null);br.com.viblio.ui.DynamicAppIcon.applyForColorAsync(this,null)
-        socialBadgeCount=0;lastSummaryFetchMs=0L;socialSummaryConn?.let { c -> socialSummaryWorker.execute { runCatching { c.cancel() } } };socialSummaryConn=null
+        socialSummary=br.com.viblio.reminder.SocialSummary();lastSummaryFetchMs=0L;socialSummaryConn?.let { c -> socialSummaryWorker.execute { runCatching { c.cancel() } } };socialSummaryConn=null
         if(!accounts.signedIn)offline=false
         library.onStop();library.onDestroy();statistics?.onDestroy();statistics=null
         search.close();catalog.close();friends.close();friends=makeFriends()
@@ -701,10 +722,23 @@ class ViblioActivity : Activity() {
         val host=incoming.data?.host
         if(host!="current" && host!="friends") return
         if(needsLogin())return
+        val requestedSocialTab=incoming.data?.getQueryParameter("tab")
         // Consume deep link so configuration changes (rotation) never replay it.
         if(intent===incoming) setIntent(Intent(this, ViblioActivity::class.java))
         if(host=="friends") {
-            val open={ switchTab("friends");friends.triggerRefresh();refreshSocialSummary(force=true);scroll.post { scroll.scrollTo(0,0) } }
+            val open={
+                val targetSection=when {
+                    requestedSocialTab in listOf("clubs","friends","feed") -> requestedSocialTab!!
+                    socialSummary.clubsTotal>0 -> "clubs"
+                    socialSummary.friendRequests>0 -> "friends"
+                    else -> null
+                }
+                if(targetSection!=null) friends.openSection(targetSection)
+                switchTab("friends", keepReturn=false, autoRouteSection=false)
+                friends.triggerRefresh()
+                refreshSocialSummary(force=true)
+                scroll.post { scroll.scrollTo(0,0) }
+            }
             if(library.isEditor) AlertDialog.Builder(this).setTitle("Abrir Amigos?")
                 .setMessage("Há um formulário em edição. Abrir Amigos descarta as alterações ainda não salvas.")
                 .setPositiveButton("Abrir Amigos") { _,_->open() }.setNegativeButton("Continuar editando",null).show()
@@ -717,7 +751,7 @@ class ViblioActivity : Activity() {
             .setPositiveButton("Abrir leitura") { _,_->open() }.setNegativeButton("Continuar editando",null).show()
         else if(library.canReplaceLibrary) open()
     }
-    private fun switchTab(destination:String, keepReturn:Boolean=false) {
+    private fun switchTab(destination:String, keepReturn:Boolean=false, autoRouteSection:Boolean=true) {
         if(!keepReturn) returnFromDetailTab=null
         if(tab==destination) return
         positions[tab]=scroll.scrollY
@@ -726,7 +760,15 @@ class ViblioActivity : Activity() {
         if(tab=="friends") {friends.hide(resetSelection=!keepReturn);if(!keepReturn)positions["friends"]=0}
         tab=destination
         if(tab=="shelf" && started) library.onStart()
-        if(tab=="friends" && accounts.signedIn) refreshSocialSummary(force=true)
+        if(tab=="friends") {
+            if(autoRouteSection && !keepReturn) {
+                when {
+                    socialSummary.clubsTotal>0 -> friends.openSection("clubs")
+                    socialSummary.friendRequests>0 -> friends.openSection("friends")
+                }
+            }
+            if(accounts.signedIn) refreshSocialSummary(force=true)
+        }
         render()
         scroll.post { scroll.scrollTo(0,positions[tab] ?: 0) }
     }
@@ -947,10 +989,10 @@ class ViblioActivity : Activity() {
             .setPositiveButton("Abrir cadastro") { _,_->open() }.setNegativeButton("Continuar editando") { _,_->switchTab("shelf") }.show()
         else open()
     }
-    override fun onStart() { super.onStart();suppressIconSwitch=false;stopped=false;accounts.start();homeAssistant.start();started=true;if(tab=="shelf" && !needsLogin()) library.onStart();catalog.retry();if(br.com.viblio.reminder.ReadingReminder.isEnabled(this)) br.com.viblio.reminder.ReadingReminder.scheduleNext(this);if(accounts.signedIn && br.com.viblio.reminder.SocialNotifier.isEnabled(this)) br.com.viblio.reminder.SocialNotifier.schedule(this);if(accounts.signedIn) refreshSocialSummary();checkAppUpdateSilently();if(needsRender)render() }
-    override fun onStop() { stopped=true;accounts.stop();homeAssistant.stop();started=false;library.onStop();if(tab=="search") search.hide();if(tab=="friends")friends.hide();refreshWidgetsAsync(captureLastBook=true);super.onStop() }
+    override fun onStart() { super.onStart();suppressIconSwitch=false;stopped=false;accounts.start();homeAssistant.start();started=true;if(tab=="shelf" && !needsLogin()) library.onStart();catalog.retry();if(br.com.viblio.reminder.ReadingReminder.isEnabled(this)) br.com.viblio.reminder.ReadingReminder.scheduleNext(this);if(accounts.signedIn && br.com.viblio.reminder.SocialNotifier.isEnabled(this)) br.com.viblio.reminder.SocialNotifier.schedule(this);if(accounts.signedIn){refreshSocialSummary();root.removeCallbacks(socialSummaryPoll);root.postDelayed(socialSummaryPoll,45_000L)};checkAppUpdateSilently();if(needsRender)render() }
+    override fun onStop() { stopped=true;root.removeCallbacks(socialSummaryPoll);accounts.stop();homeAssistant.stop();started=false;library.onStop();if(tab=="search") search.hide();if(tab=="friends")friends.hide();refreshWidgetsAsync(captureLastBook=true);super.onStop() }
     override fun onResume() { super.onResume();val pendingRel=pendingInstallRelease;if(pendingRel!=null){pendingInstallRelease=null;if(android.os.Build.VERSION.SDK_INT<26 || packageManager.canRequestPackageInstalls())startInAppUpdate(pendingRel)};if(accounts.signedIn){friends.retryPendingClubProgressSync(library.repository.books());refreshSocialSummary()};if(tab=="search" || tab=="friends") render() }
-    override fun onDestroy() { root.removeCallbacks(pullTimeout);introView?.cancel();introView=null;socialSummaryConn?.let { runCatching { it.cancel() } };socialSummaryConn=null;socialSummaryWorker.shutdownNow();updateWorker.shutdownNow();navigationCovers.shutdownNow();accounts.close();homeAssistant.close();search.close();catalog.close();friends.close();statistics?.onDestroy();library.onDestroy();super.onDestroy() }
+    override fun onDestroy() { root.removeCallbacks(pullTimeout);root.removeCallbacks(socialSummaryPoll);introView?.cancel();introView=null;socialSummaryConn?.let { runCatching { it.cancel() } };socialSummaryConn=null;socialSummaryWorker.shutdownNow();updateWorker.shutdownNow();navigationCovers.shutdownNow();accounts.close();homeAssistant.close();search.close();catalog.close();friends.close();statistics?.onDestroy();library.onDestroy();super.onDestroy() }
     override fun onSaveInstanceState(outState:Bundle) {
         outState.putString("scan.target",scanTarget);outState.putString("scan.profile",scanProfile);outState.putString("scan.editor",scanEditor)
         outState.putBoolean("viblio.offline",offline)

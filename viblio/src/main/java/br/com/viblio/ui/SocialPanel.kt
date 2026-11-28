@@ -66,11 +66,28 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
         }
     }
     private val dialogs=mutableSetOf<Dialog>();private val invited=mutableSetOf<String>()
+    private var socialSummary=br.com.viblio.reminder.SocialSummary()
     private val friends=FriendsPanel(activity,ui,accounts,onDiscover=::discover,embedded=true,sharedImages={images},ownBooks={ownBooksProvider?.invoke().orEmpty()},onActivityChanged={onSocialActivityChanged?.invoke()}){if(active && tab=="friends" && !people)changed()}
     private fun discover(){friends.hide(resetSelection=true);people=true;inviteClub=null;reset();changed()}
     val canReplaceLibrary get()=draft.isBlank() && dialogs.isEmpty() && !busy
     val displayTheme get()=if(tab=="friends" && !people)friends.displayTheme else ui
+    val isViewingClubs get()=tab=="clubs"
     val hideNavigation get()=active && !closed && !people && tab=="clubs" && club!=null && stage!=null
+    fun updateSocialSummary(summary:br.com.viblio.reminder.SocialSummary){
+        if(socialSummary==summary)return
+        socialSummary=summary
+        if(active && !closed && !people && club==null) changed()
+    }
+    fun openSection(section:String){
+        val target=if(section in listOf("feed","clubs","friends")) section else "feed"
+        friends.hide(resetSelection=true)
+        tab=target;people=false;inviteClub=null;club=null;round=null;stage=null;clubPage="home"
+        draft="";replyToId=null;replyToUser=""
+        reset()
+        if(active){
+            if(target=="friends") changed() else load()
+        }
+    }
     private fun isGalleryMode()=ui.rectilinear && br.com.centralcasa.data.LocalSettings(activity).galleryUiStyle()
     private fun wantClubBackdrop()=active && !closed && !people && tab=="clubs" && club!=null && (stage!=null || isGalleryMode())
     fun screenBackground():Drawable? {
@@ -492,6 +509,23 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
             }
         }
         if(!people && club==null){
+            fun subtabBadgeCount(key:String)=when(key){
+                "clubs"->socialSummary.clubsTotal
+                "friends"->socialSummary.friendRequests
+                else->0
+            }
+            fun subtabBadge(count:Int,key:String)=TextView(activity).apply {
+                tag=if(key=="clubs")"clubs-tab-badge" else "friends-tab-badge"
+                text=if(count>9)"9+" else count.toString()
+                textSize=9.5f;gravity=Gravity.CENTER;includeFontPadding=false
+                fontFeatureSettings="tnum"
+                setTextColor(Color.WHITE)
+                typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+                background=ui.pillShape(0xFFE05A4E.toInt(),9)
+                minWidth=ui.dp(17)
+                setPadding(ui.dp(4),0,ui.dp(4),0)
+                importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
             if(gallery){
                 val tabWrap=ui.column()
                 parent.addView(tabWrap,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(14)})
@@ -499,17 +533,19 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                 tabWrap.addView(tabs,LinearLayout.LayoutParams(-1,-2))
                 listOf("feed" to "Feed","clubs" to "Clubes","friends" to "Meus amigos").forEachIndexed {idx,(key,label)->
                     val on=tab==key
+                    val count=subtabBadgeCount(key)
                     val cell=ui.column().apply {
                         tag="social-tab:$key";isSelected=on;isFocusable=true
+                        contentDescription=if(count>0)"$label, $count notificações" else label
                         setOnClickListener {friends.hide(resetSelection=true);tab=key;club=null;stage=null;round=null;clubPage="home";draft="";replyToId=null;replyToUser="";reset();if(key=="friends")changed() else load()}
                     }
                     tabs.addView(cell,LinearLayout.LayoutParams(-2,-2).apply {if(idx>0)marginStart=ui.dp(20)})
-                    cell.addView(
-                        gText(label,12.5f,if(on)ui.accent else ui.muted,medium=on).apply {
-                            setPadding(0,ui.dp(4),0,ui.dp(8))
-                        },
-                        LinearLayout.LayoutParams(-2,-2),
-                    )
+                    val labelRow=ui.row().apply {gravity=Gravity.CENTER_VERTICAL;setPadding(0,ui.dp(4),0,ui.dp(8))}
+                    cell.addView(labelRow,LinearLayout.LayoutParams(-2,-2))
+                    labelRow.addView(gText(label,12.5f,if(on)ui.accent else ui.muted,medium=on),LinearLayout.LayoutParams(-2,-2))
+                    if(count>0){
+                        labelRow.addView(subtabBadge(count,key),LinearLayout.LayoutParams(-2,ui.dp(17)).apply {marginStart=ui.dp(5)})
+                    }
                     cell.addView(
                         View(activity).apply {setBackgroundColor(if(on)ui.accent else Color.TRANSPARENT)},
                         LinearLayout.LayoutParams(-1,ui.dp(2).coerceAtLeast(2)),
@@ -519,8 +555,19 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
             }else {
                 val tabs=ui.row();parent.addView(tabs,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(4)})
                 listOf("feed" to "Feed","clubs" to "Clubes","friends" to "Meus amigos").forEach {(key,label)->
-                    val cell=ui.column().apply {tag="social-tab:$key";isSelected=tab==key;isFocusable=true;setOnClickListener {friends.hide(resetSelection=true);tab=key;club=null;stage=null;round=null;clubPage="home";draft="";replyToId=null;replyToUser="";reset();if(key=="friends")changed() else load()}}
-                    tabs.addView(cell,LinearLayout.LayoutParams(0,-2,1f));text(cell,label,12,if(tab==key)ui.accent else ui.muted).apply {gravity=Gravity.CENTER;minHeight=ui.dp(40)}
+                    val count=subtabBadgeCount(key)
+                    val cell=ui.column().apply {
+                        tag="social-tab:$key";isSelected=tab==key;isFocusable=true
+                        contentDescription=if(count>0)"$label, $count notificações" else label
+                        setOnClickListener {friends.hide(resetSelection=true);tab=key;club=null;stage=null;round=null;clubPage="home";draft="";replyToId=null;replyToUser="";reset();if(key=="friends")changed() else load()}
+                    }
+                    tabs.addView(cell,LinearLayout.LayoutParams(0,-2,1f))
+                    val labelRow=ui.row().apply {gravity=Gravity.CENTER;minimumHeight=ui.dp(40)}
+                    cell.addView(labelRow,LinearLayout.LayoutParams(-1,-2))
+                    text(labelRow,label,12,if(tab==key)ui.accent else ui.muted).apply {gravity=Gravity.CENTER;layoutParams=LinearLayout.LayoutParams(-2,-2)}
+                    if(count>0){
+                        labelRow.addView(subtabBadge(count,key),LinearLayout.LayoutParams(-2,ui.dp(17)).apply {marginStart=ui.dp(5)})
+                    }
                     cell.addView(View(activity).apply {setBackgroundColor(if(tab==key)ui.accent else ui.lineColor)},LinearLayout.LayoutParams(-1,ui.dp(if(tab==key)2 else 1)))
                 }
             }
@@ -1093,6 +1140,35 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
         club=identifier;round=null;stage=null;clubPage="home";draft="";replyToId=null;replyToUser=""
         reset();load();scrollTop()
     }
+    private fun addClubCornerDot(host:FrameLayout,clubId:String,unread:Int,showPlainDot:Boolean,marginDp:Int){
+        if(unread<=0 && !showPlainDot)return
+        if(unread>0){
+            val badge=TextView(activity).apply {
+                tag="club-unread-dot:$clubId"
+                text=if(unread>9)"9+" else unread.toString()
+                textSize=10f;gravity=Gravity.CENTER;includeFontPadding=false
+                fontFeatureSettings="tnum"
+                setTextColor(Color.WHITE)
+                typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+                background=ui.pillShape(0xFFE05A4E.toInt(),10)
+                minWidth=ui.dp(19)
+                setPadding(ui.dp(5),0,ui.dp(5),0)
+                contentDescription=if(unread==1)"1 mensagem não lida" else "$unread mensagens não lidas"
+            }
+            host.addView(badge,FrameLayout.LayoutParams(-2,ui.dp(19),Gravity.TOP or Gravity.END).apply {
+                topMargin=ui.dp(marginDp);marginEnd=ui.dp(marginDp)
+            })
+        }else {
+            val dot=View(activity).apply {
+                tag="club-unread-dot:$clubId"
+                background=ui.pillShape(0xFFE05A4E.toInt(),6)
+                contentDescription="Pendência no clube"
+            }
+            host.addView(dot,FrameLayout.LayoutParams(ui.dp(10),ui.dp(10),Gravity.TOP or Gravity.END).apply {
+                topMargin=ui.dp(marginDp+2);marginEnd=ui.dp(marginDp+2)
+            })
+        }
+    }
     private fun clubsView(parent:LinearLayout){
         val gallery = br.com.centralcasa.data.LocalSettings(activity).galleryUiStyle()
         val activeClubs=rows.filter {it.s("status")!="invited"}
@@ -1103,8 +1179,12 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
             val book=entry.o("book");val bookTitle=book.s("title");val cover=book.s("cover")
             val state=entry.s("state")
             val isVoting=state=="voting" || (state!="reading" && bookTitle.isBlank())
+            val unreadCount=entry.n("unread_count").toInt().coerceAtLeast(0)
+            val needsVote=isVoting && entry.o("voting").n("proposals")>0 && !entry.o("voting").y("voted")
             val palette=if(!isVoting && cover.isNotBlank())coverPalette(cover,fallbackToBase=true) else ui
             if(gallery){
+                val cardHost=FrameLayout(activity).apply {clipChildren=false;clipToPadding=false}
+                parent.addView(cardHost,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(14)})
                 val cardRow=ui.row().apply {
                     tag="club-card:$identifier"
                     gravity=Gravity.CENTER_VERTICAL
@@ -1113,7 +1193,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                     isFocusable=true
                     setOnClickListener {openClub(identifier)}
                 }
-                parent.addView(cardRow,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(14)})
+                cardHost.addView(cardRow,FrameLayout.LayoutParams(-1,-2))
                 if(!isVoting){
                     picture(cardRow,cover,56,84,palette,marginEndDp=14,roundedDp=5)
                 }else {
@@ -1127,7 +1207,10 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                 val info=ui.column()
                 cardRow.addView(info,LinearLayout.LayoutParams(0,-2,1f))
                 info.addView(
-                    gText(entry.s("name"),18f,palette.text,serif=true).apply {maxLines=1;ellipsize=TextUtils.TruncateAt.END},
+                    gText(entry.s("name"),18f,palette.text,serif=true).apply {
+                        maxLines=1;ellipsize=TextUtils.TruncateAt.END
+                        if(unreadCount>0 || needsVote) setPadding(0,0,ui.dp(24),0)
+                    },
                     LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(5)},
                 )
                 val line2Text=if(!isVoting && bookTitle.isNotBlank()) "Lendo: $bookTitle" else {
@@ -1142,7 +1225,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                 )
                 val stageObj=entry.o("stage")
                 val membersCount=entry.n("member_count")
-                val unread=entry.n("unread_count")
+                val unread=unreadCount.toLong()
                 val line3Text=when {
                     isVoting -> "Vote no próximo livro →"
                     unread>0 -> listOfNotNull(
@@ -1166,15 +1249,17 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                     },
                     LinearLayout.LayoutParams(-1,-2),
                 )
+                addClubCornerDot(cardHost,identifier,unreadCount,needsVote,marginDp=10)
                 return@forEach
             }
 
-            val block=if(!isVoting)stripeCard(parent,"club-card:$identifier",palette,padH=0,padV=0)
-            else ui.column().apply {
+            val cardHost=FrameLayout(activity).apply {clipChildren=false;clipToPadding=false}
+            parent.addView(cardHost,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(12)})
+            val block=ui.column().apply {
                 tag="club-card:$identifier";background=palette.outlined(palette.surface,palette.lineColor,0)
-                parent.addView(this,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(12)})
+                isFocusable=true;setOnClickListener {openClub(identifier)}
             }
-            block.isFocusable=true;block.setOnClickListener {openClub(identifier)}
+            cardHost.addView(block,FrameLayout.LayoutParams(-1,-2))
 
             val top=ui.row().apply {gravity=Gravity.TOP;setPadding(ui.dp(14),ui.dp(12),ui.dp(14),ui.dp(10))}
             block.addView(top,LinearLayout.LayoutParams(-1,-2))
@@ -1198,7 +1283,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                 text=if(entry.s("role")=="admin")"Admin" else "Membro";textSize=9f;setTextColor(palette.muted)
                 setPadding(ui.dp(6),ui.dp(2),ui.dp(6),ui.dp(2));background=palette.outlined(palette.activeSurface,palette.lineColor,0)
             }
-            titleRow.addView(roleBadge,LinearLayout.LayoutParams(-2,-2))
+            titleRow.addView(roleBadge,LinearLayout.LayoutParams(-2,-2).apply {if(unreadCount>0 || needsVote) marginEnd=ui.dp(24)})
 
             if(!isVoting && bookTitle.isNotBlank()){
                 palette.label(info,bookTitle,13,palette.accent,bold=true).apply {
@@ -1241,7 +1326,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                 maxLines=1;ellipsize=TextUtils.TruncateAt.END
                 layoutParams=LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=ui.dp(8)}
             }
-            val unread=entry.n("unread_count")
+            val unread=unreadCount.toLong()
             val ctaText=when {
                 !isVoting && unread>0->"${ClubFormatting.countLabel(unread,"nova","novas")} →"
                 isVoting->"Votar →"
@@ -1255,21 +1340,30 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                 setOnClickListener {openClub(identifier)}
                 footer.addView(this,LinearLayout.LayoutParams(-2,-2))
             }
+            addClubCornerDot(cardHost,identifier,unreadCount,needsVote,marginDp=8)
         }
         if(invites.isNotEmpty()){
             section(parent,"CONVITES")
             invites.forEach {entry->
                 val identifier=id(entry.s("id")) ?: return@forEach
-                val block=card(parent,"club-card:$identifier",ui)
+                val cardHost=FrameLayout(activity).apply {clipChildren=false;clipToPadding=false}
+                parent.addView(cardHost,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(12)})
+                val block=ui.column().apply {
+                    tag="club-card:$identifier"
+                    setPadding(ui.dp(14),ui.dp(12),ui.dp(14),ui.dp(12))
+                    background=if(gallery) ui.pillShape(ui.surface,16,ui.galleryHairline(150)) else ui.outlined(ui.surface,ui.lineColor,0)
+                }
+                cardHost.addView(block,FrameLayout.LayoutParams(-1,-2))
                 val row=ui.row().apply {gravity=Gravity.CENTER_VERTICAL};block.addView(row,LinearLayout.LayoutParams(-1,-2))
                 monogramBox(row,ClubFormatting.monogram(entry.s("name")),40,ui,14f,12)
                 val info=ui.column();row.addView(info,LinearLayout.LayoutParams(0,-2,1f))
-                title(info,entry.s("name"),19).apply {maxLines=1;ellipsize=TextUtils.TruncateAt.END}
+                title(info,entry.s("name"),19).apply {maxLines=1;ellipsize=TextUtils.TruncateAt.END;setPadding(0,0,ui.dp(18),0)}
                 val inviter=entry.s("invited_by")
                 text(info,if(inviter.isNotBlank())"Convite de @$inviter" else "Convite pendente",11,ui.muted)
                 val buttons=ui.row().apply {gravity=Gravity.END};block.addView(buttons,LinearLayout.LayoutParams(-1,-2).apply {topMargin=ui.dp(8)})
                 action(buttons,"Recusar"){mutate("/v1/clubs/$identifier/leave")}.apply {layoutParams=LinearLayout.LayoutParams(-2,-2).apply {marginEnd=ui.dp(8)}}
                 action(buttons,"Entrar",primary=true){mutate("/v1/clubs/$identifier/join")}.apply {tag="club-join:$identifier";layoutParams=LinearLayout.LayoutParams(-2,-2)}
+                addClubCornerDot(cardHost,identifier,0,showPlainDot=true,marginDp=10)
             }
         }
         if(loaded && !busy && rows.isEmpty() && error.isBlank())text(parent,"Nenhum clube ainda.",13,ui.muted)
