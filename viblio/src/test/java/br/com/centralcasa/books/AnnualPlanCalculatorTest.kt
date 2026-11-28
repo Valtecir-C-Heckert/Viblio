@@ -347,4 +347,41 @@ class AnnualPlanCalculatorTest {
         assertEquals(80, dec.items.first { it.bookId == "new_id" }.pagesReadInMonth)
         assertTrue(dec.items.all { it.advancedFromMonth == 11 })
     }
+
+    @Test
+    fun futureMonthPaceUsesRemainingPagesNotAlreadyAdvancedPages() {
+        val b1 = book("b1", "Katábasis", 479, currentPage = 61)
+        val b2 = book("b2", "O Colecionador", 299, currentPage = 41)
+        val b3 = book("b3", "Príncipe Caspian", 320, currentPage = 160)
+        val sessions = listOf(
+            ReadingSession("s1", "b1", 1000L, 2000L, 3_600_000L, 0, 61, "2026-11-25"),
+            ReadingSession("s2", "b2", 3000L, 4000L, 2_400_000L, 0, 41, "2026-11-26"),
+            ReadingSession("s3", "b3", 5000L, 6000L, 5_400_000L, 0, 160, "2026-11-27"),
+        )
+        val plan = AnnualReadingPlan(
+            year = 2026,
+            pagesGoalType = PagesGoalType.PER_DAY,
+            pagesGoalValue = 30,
+            goalConfigured = true,
+            entries = listOf(
+                PlanEntry(month = 12, position = 0, kind = PlanEntryKind.SHELF_BOOK, bookId = "b1"),
+                PlanEntry(month = 12, position = 1, kind = PlanEntryKind.SHELF_BOOK, bookId = "b2"),
+                PlanEntry(month = 12, position = 2, kind = PlanEntryKind.SHELF_BOOK, bookId = "b3"),
+            ),
+        ).validated()
+
+        val summary = AnnualPlanCalculator.summarizeAt(
+            plan = plan,
+            books = listOf(b1, b2, b3),
+            sessions = sessions,
+            todayYear = 2026,
+            todayMonth = 11,
+            todayDay = 28,
+        )
+        val dec = summary.months[11]
+        assertEquals(262, dec.actualPagesRead)
+        assertEquals(836, dec.totalRemainingPages)
+        assertEquals(836.0 / 31.0, dec.pacePagesPerDay, 0.001)
+        assertEquals(MonthHealth.ON_PACE, dec.health)
+    }
 }

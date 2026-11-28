@@ -602,8 +602,8 @@ object AnnualPlanCalculator {
             val totalMonthPages = actualPagesRead + totalRemainingPages
 
             val pace = when {
-                isCurrent -> totalRemainingPages.toDouble() / remainingDays.coerceAtLeast(1)
-                else -> totalMonthPages.toDouble() / days.coerceAtLeast(1)
+                isPast -> totalMonthPages.toDouble() / days.coerceAtLeast(1)
+                else -> totalRemainingPages.toDouble() / remainingDays.coerceAtLeast(1)
             }
 
             // Real read barProgress (0.0..1.0): immediately reflects changes to monthly books or pages targets!
@@ -656,8 +656,8 @@ object AnnualPlanCalculator {
                     val pagesHit = !hasPagesGoal || actualPagesRead >= monthlyPagesGoal
                     val allDone = pendingCount == 0 && (completedBooks > 0 || actualPagesRead > 0) && booksHit && pagesHit
                     val intensePages = hasPagesGoal && (
-                        totalMonthPages > monthlyPagesGoal * 1.05 ||
-                            (isCurrent && dailyPagesGoal > 0.0 && pace > dailyPagesGoal * 1.05)
+                        totalRemainingPages > monthlyPagesGoal * 1.05 ||
+                            (dailyPagesGoal > 0.0 && pace > dailyPagesGoal * 1.05)
                         )
                     val intenseBooks = hasBooksGoal && combined.size > monthlyBooksGoal
                     when {
