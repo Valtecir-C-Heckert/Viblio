@@ -768,4 +768,105 @@ object AnnualPlanCalculator {
 
     fun formatDecimal(value: Double): String =
         String.format(Locale("pt", "BR"), "%.1f", value)
+
+    fun formatItemDisplay(
+        item: ResolvedPlanItem,
+        formatNumber: (Int) -> String = { it.toString() },
+    ): AnnualPlanItemDisplay {
+        val titleKey = ShelfFilters.key(item.title)
+        val sagaDistinct = item.saga.trim().takeIf { it.isNotBlank() && ShelfFilters.key(it) != titleKey }
+        val baseContext = sagaDistinct ?: item.author.trim()
+        val rawTag = item.entry?.tag?.trim().orEmpty()
+        val tagKey = ShelfFilters.key(rawTag)
+        val customTag = rawTag.takeIf {
+            it.isNotBlank() && tagKey != "saga" && tagKey != "releitura" && tagKey != ShelfFilters.key(baseContext)
+        }
+        val subtitle = listOfNotNull(customTag, baseContext.takeIf(String::isNotBlank)).joinToString(" · ")
+
+        val currentPage = if (item.isReread) {
+            item.pagesReadInMonth.coerceAtLeast(0)
+        } else {
+            item.linkedBook?.takeIf { it.pagesKnown }?.currentPage
+                ?: (item.totalPages - item.remainingPages).coerceAtLeast(0)
+        }
+
+        val progressLead: String
+        val progressTail: String
+        when (item.status) {
+            PlanItemStatus.READING -> when {
+                item.totalPages > 0 -> {
+                    progressLead = formatNumber(currentPage)
+                    progressTail = "/${formatNumber(item.totalPages)}"
+                }
+                item.pagesReadInMonth > 0 -> {
+                    progressLead = ""
+                    progressTail = "${formatNumber(item.pagesReadInMonth)} págs"
+                }
+                else -> {
+                    progressLead = ""
+                    progressTail = ""
+                }
+            }
+            PlanItemStatus.PLANNED -> {
+                val plannedPages = item.remainingPages.takeIf { it > 0 } ?: item.totalPages
+                progressLead = ""
+                progressTail = if (plannedPages > 0) "${formatNumber(plannedPages)} págs" else ""
+            }
+            PlanItemStatus.COMPLETED -> {
+                val shownPages = item.totalPages.takeIf { it > 0 } ?: item.pagesReadInMonth
+                progressLead = ""
+                progressTail = if (shownPages > 0) "${formatNumber(shownPages)} págs" else ""
+            }
+            PlanItemStatus.READ_IN_MONTH -> {
+                progressLead = if (item.pagesReadInMonth > 0) "+${formatNumber(item.pagesReadInMonth)}" else ""
+                progressTail = if (item.pagesReadInMonth > 0) " págs" else ""
+            }
+        }
+
+        val statusLabel = when (item.status) {
+            PlanItemStatus.COMPLETED -> "✓ Concluído"
+            PlanItemStatus.READING -> "Lendo"
+            PlanItemStatus.READ_IN_MONTH -> "Lido no mês"
+            PlanItemStatus.PLANNED -> "Na fila"
+        }
+
+        val detailParts = mutableListOf<String>()
+        if (item.isReread) detailParts.add("releitura")
+        val partialInPeriod = !item.isReread && item.pagesReadInMonth > 0 && when (item.status) {
+            PlanItemStatus.READING -> currentPage > item.pagesReadInMonth
+            PlanItemStatus.COMPLETED -> item.totalPages > 0 && item.pagesReadInMonth < item.totalPages
+            else -> false
+        }
+        val advShort = item.advancedFromMonth?.let(::shortName)
+        when {
+            partialInPeriod && advShort != null -> detailParts.add("+${formatNumber(item.pagesReadInMonth)} ($advShort)")
+            partialInPeriod -> detailParts.add("+${formatNumber(item.pagesReadInMonth)} no mês")
+            advShort != null -> detailParts.add("adiantado $advShort")
+        }
+
+        val trailingLabel = if (item.status == PlanItemStatus.READING && item.remainingPages > 0) {
+            "restam ${formatNumber(item.remainingPages)}"
+        } else {
+            ""
+        }
+
+        return AnnualPlanItemDisplay(
+            subtitle = subtitle,
+            progressLead = progressLead,
+            progressTail = progressTail,
+            statusLabel = statusLabel,
+            statusDetail = detailParts.joinToString(" · "),
+            trailingLabel = trailingLabel,
+        )
+    }
 }
+
+data class AnnualPlanItemDisplay(
+    val subtitle: String,
+    val progressLead: String,
+    val progressTail: String,
+    val statusLabel: String,
+    val statusDetail: String,
+    val trailingLabel: String,
+)
+

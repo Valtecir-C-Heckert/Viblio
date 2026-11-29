@@ -384,4 +384,61 @@ class AnnualPlanCalculatorTest {
         assertEquals(836.0 / 31.0, dec.pacePagesPerDay, 0.001)
         assertEquals(MonthHealth.ON_PACE, dec.health)
     }
+
+    @Test
+    fun formatsPlanBItemDisplayWithoutRepeatingTitleAndShowsRealCurrentPageWhenStartedEarlier() {
+        val bCollector = book("c1", "O Colecionador", 343, currentPage = 130, saga = "O Colecionador").copy(author = "John Fowles")
+        val bCaspian = book("c2", "Príncipe Caspian", 224, currentPage = 160, saga = "As Crônicas de Nárnia").copy(author = "C. S. Lewis")
+        val bVidas = book("c3", "Vidas Secas", 96, currentPage = 0, saga = "Vidas Secas").copy(author = "Graciliano Ramos")
+        val sessions = listOf(
+            // O Colecionador started earlier at p.44; 86 pages read in Nov -> now at 130/343 (remaining 213)
+            ReadingSession("s1", "c1", 1000L, 2000L, 3_600_000L, 44, 130, "2026-11-28"),
+            ReadingSession("s2", "c2", 3000L, 4000L, 5_400_000L, 0, 160, "2026-11-27"),
+        )
+        val plan = AnnualReadingPlan(
+            year = 2026,
+            pagesGoalType = PagesGoalType.PER_DAY,
+            pagesGoalValue = 30,
+            goalConfigured = true,
+            entries = listOf(
+                PlanEntry(month = 12, position = 0, kind = PlanEntryKind.SHELF_BOOK, bookId = "c1", tag = "Saga"),
+                PlanEntry(month = 12, position = 1, kind = PlanEntryKind.SHELF_BOOK, bookId = "c2", tag = "Saga"),
+                PlanEntry(month = 12, position = 2, kind = PlanEntryKind.SHELF_BOOK, bookId = "c3", tag = "Clube"),
+            ),
+        ).validated()
+
+        val dec = AnnualPlanCalculator.summarizeAt(
+            plan = plan,
+            books = listOf(bCollector, bCaspian, bVidas),
+            sessions = sessions,
+            todayYear = 2026,
+            todayMonth = 11,
+            todayDay = 28,
+        ).months[11]
+
+        val dCollector = AnnualPlanCalculator.formatItemDisplay(dec.items.first { it.bookId == "c1" })
+        assertEquals("John Fowles", dCollector.subtitle)
+        assertEquals("130", dCollector.progressLead)
+        assertEquals("/343", dCollector.progressTail)
+        assertEquals("Lendo", dCollector.statusLabel)
+        assertEquals("+86 (NOV)", dCollector.statusDetail)
+        assertEquals("restam 213", dCollector.trailingLabel)
+
+        val dCaspian = AnnualPlanCalculator.formatItemDisplay(dec.items.first { it.bookId == "c2" })
+        assertEquals("As Crônicas de Nárnia", dCaspian.subtitle)
+        assertEquals("160", dCaspian.progressLead)
+        assertEquals("/224", dCaspian.progressTail)
+        assertEquals("Lendo", dCaspian.statusLabel)
+        assertEquals("adiantado NOV", dCaspian.statusDetail)
+        assertEquals("restam 64", dCaspian.trailingLabel)
+
+        val dVidas = AnnualPlanCalculator.formatItemDisplay(dec.items.first { it.bookId == "c3" })
+        assertEquals("Clube · Graciliano Ramos", dVidas.subtitle)
+        assertEquals("", dVidas.progressLead)
+        assertEquals("96 págs", dVidas.progressTail)
+        assertEquals("Na fila", dVidas.statusLabel)
+        assertEquals("", dVidas.statusDetail)
+        assertEquals("", dVidas.trailingLabel)
+    }
 }
+

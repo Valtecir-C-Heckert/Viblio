@@ -1245,49 +1245,77 @@ class AnnualPlanPanel(
 
                 val info = ui.column()
                 row.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
-                info.addView(
-                    gText(item.title, 14.5f, ui.text, serif = true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END },
-                    LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(3) },
-                )
 
-                val detailParts = mutableListOf<String>()
-                item.advancedFromMonth?.let { detailParts.add("Adiantado (${AnnualPlanCalculator.shortName(it)})") }
-                if (item.isReread) detailParts.add("Releitura")
-                else if (!item.entry?.tag.isNullOrBlank()) detailParts.add(item.entry!!.tag)
-                val identity = item.saga.ifBlank { item.author }
-                if (identity.isNotBlank()) detailParts.add(identity)
-                when (item.status) {
-                    PlanItemStatus.COMPLETED -> if (item.pagesReadInMonth > 0) detailParts.add("${numbers.format(item.pagesReadInMonth)} págs")
-                    PlanItemStatus.READING -> {
-                        if (item.pagesReadInMonth > 0) detailParts.add("${numbers.format(item.pagesReadInMonth)} págs")
-                        if (item.remainingPages > 0) detailParts.add("restam ${numbers.format(item.remainingPages)}")
+                val display = AnnualPlanCalculator.formatItemDisplay(item) { numbers.format(it) }
+
+                val topRow = ui.row().apply { gravity = Gravity.BOTTOM }
+                info.addView(topRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(3) })
+                topRow.addView(
+                    gText(item.title, 14.5f, ui.text, serif = true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END },
+                    LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = ui.dp(10) },
+                )
+                if (display.progressLead.isNotEmpty() || display.progressTail.isNotEmpty()) {
+                    val progSpan = android.text.SpannableStringBuilder(display.progressLead + display.progressTail).apply {
+                        if (display.progressLead.isNotEmpty()) {
+                            setSpan(android.text.style.ForegroundColorSpan(ui.text), 0, display.progressLead.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        }
+                        if (display.progressTail.isNotEmpty()) {
+                            setSpan(android.text.style.ForegroundColorSpan(ui.muted), display.progressLead.length, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        }
                     }
-                    PlanItemStatus.READ_IN_MONTH -> if (item.pagesReadInMonth > 0) detailParts.add("${numbers.format(item.pagesReadInMonth)} págs")
-                    PlanItemStatus.PLANNED -> if (item.remainingPages > 0) detailParts.add("${numbers.format(item.remainingPages)} págs")
+                    topRow.addView(
+                        gText(progSpan, 11.5f, ui.muted).apply {
+                            fontFeatureSettings = "tnum"
+                            maxLines = 1
+                        },
+                        LinearLayout.LayoutParams(-2, -2),
+                    )
                 }
-                if (detailParts.isNotEmpty()) {
+
+                if (display.subtitle.isNotBlank()) {
                     info.addView(
-                        gText(detailParts.joinToString(" · "), 11f, ui.muted).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END },
+                        gText(display.subtitle, 11.5f, ui.muted).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END },
                         LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(5) },
                     )
                 }
 
-                val statusText = when (item.status) {
-                    PlanItemStatus.COMPLETED -> "✓ Concluído"
-                    PlanItemStatus.READING -> "Lendo"
-                    PlanItemStatus.READ_IN_MONTH -> "Lido no mês"
-                    PlanItemStatus.PLANNED -> "Na fila"
-                }
                 val statusCol = when (item.status) {
                     PlanItemStatus.COMPLETED -> colorGreen
                     PlanItemStatus.READING -> ui.accent
                     PlanItemStatus.READ_IN_MONTH -> colorBlue
                     PlanItemStatus.PLANNED -> ui.muted
                 }
-                info.addView(
-                    gText(statusText, 10.5f, statusCol, medium = item.status == PlanItemStatus.COMPLETED || item.status == PlanItemStatus.READING),
-                    LinearLayout.LayoutParams(-1, -2),
+                val bottomRow = ui.row().apply { gravity = Gravity.CENTER_VERTICAL }
+                info.addView(bottomRow, LinearLayout.LayoutParams(-1, -2))
+                val statusSpan = android.text.SpannableStringBuilder(display.statusLabel).apply {
+                    setSpan(android.text.style.ForegroundColorSpan(statusCol), 0, display.statusLabel.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    if (item.status == PlanItemStatus.COMPLETED || item.status == PlanItemStatus.READING) {
+                        setSpan(android.text.style.StyleSpan(Typeface.BOLD), 0, display.statusLabel.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
+                    if (display.statusDetail.isNotBlank()) {
+                        val suffix = " · ${display.statusDetail}"
+                        val start = length
+                        append(suffix)
+                        setSpan(android.text.style.ForegroundColorSpan(ui.muted), start, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
+                }
+                bottomRow.addView(
+                    gText(statusSpan, 10.5f, ui.muted).apply {
+                        fontFeatureSettings = "tnum"
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    },
+                    LinearLayout.LayoutParams(0, -2, 1f).apply { if (display.trailingLabel.isNotBlank()) marginEnd = ui.dp(10) },
                 )
+                if (display.trailingLabel.isNotBlank()) {
+                    bottomRow.addView(
+                        gText(display.trailingLabel, 10.5f, ui.muted).apply {
+                            fontFeatureSettings = "tnum"
+                            maxLines = 1
+                        },
+                        LinearLayout.LayoutParams(-2, -2),
+                    )
+                }
 
                 if (idx < currentMs.items.lastIndex) {
                     wrap.addView(View(activity).apply { setBackgroundColor(hairline) }, LinearLayout.LayoutParams(-1, 1))
@@ -1357,6 +1385,8 @@ class AnnualPlanPanel(
         val col = ui.column()
         card.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
 
+        val display = AnnualPlanCalculator.formatItemDisplay(item) { numbers.format(it) }
+
         val line1 = ui.row().apply { gravity = Gravity.CENTER_VERTICAL }
         col.addView(line1, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(2) })
         ui.label(line1, item.title, 14, ui.text).apply {
@@ -1365,42 +1395,43 @@ class AnnualPlanPanel(
             ellipsize = TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = ui.dp(8) }
         }
+        if (display.progressLead.isNotEmpty() || display.progressTail.isNotEmpty()) {
+            ui.label(line1, display.progressLead + display.progressTail, 10, if (display.progressLead.isNotEmpty()) ui.text else ui.muted).apply {
+                fontFeatureSettings = "tnum"
+                maxLines = 1
+                layoutParams = LinearLayout.LayoutParams(-2, -2)
+            }
+        }
+
+        if (display.subtitle.isNotBlank()) {
+            ui.label(col, display.subtitle, 10, ui.muted).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                (layoutParams as LinearLayout.LayoutParams).bottomMargin = ui.dp(2)
+            }
+        }
+
         val statusCol = when (item.status) {
             PlanItemStatus.COMPLETED -> colorGreen
             PlanItemStatus.READING -> ui.accent
             PlanItemStatus.READ_IN_MONTH -> colorBlue
             PlanItemStatus.PLANNED -> ui.muted
         }
-        ui.label(line1, item.status.label, 10, statusCol, bold = item.status == PlanItemStatus.COMPLETED || item.status == PlanItemStatus.READING).apply {
-            layoutParams = LinearLayout.LayoutParams(-2, -2)
-        }
-
-        val detailParts = mutableListOf<String>()
-        item.advancedFromMonth?.let { detailParts.add("Adiantado (${AnnualPlanCalculator.shortName(it)})") }
-        if (item.isReread) detailParts.add("Releitura")
-        else if (!item.entry?.tag.isNullOrBlank()) detailParts.add(item.entry!!.tag)
-        val identity = item.saga.ifBlank { item.author }
-        if (identity.isNotBlank()) detailParts.add(identity)
-        when (item.status) {
-            PlanItemStatus.COMPLETED -> {
-                if (item.pagesReadInMonth > 0) detailParts.add("${numbers.format(item.pagesReadInMonth)} págs. no mês")
-            }
-            PlanItemStatus.READING -> {
-                if (item.pagesReadInMonth > 0) detailParts.add("${numbers.format(item.pagesReadInMonth)} págs. no mês")
-                if (item.remainingPages > 0) detailParts.add("restam ${numbers.format(item.remainingPages)}")
-            }
-            PlanItemStatus.READ_IN_MONTH -> {
-                if (item.pagesReadInMonth > 0) detailParts.add("${numbers.format(item.pagesReadInMonth)} págs. lidas")
-                else detailParts.add("Leitura registrada")
-            }
-            PlanItemStatus.PLANNED -> {
-                if (item.remainingPages > 0) detailParts.add("${numbers.format(item.remainingPages)} págs. restantes")
-            }
-        }
-        ui.label(col, detailParts.joinToString(" · "), 10, ui.muted).apply {
+        val line3 = ui.row().apply { gravity = Gravity.CENTER_VERTICAL }
+        col.addView(line3, LinearLayout.LayoutParams(-1, -2))
+        val statusText = if (display.statusDetail.isNotBlank()) "${display.statusLabel} · ${display.statusDetail}" else display.statusLabel
+        ui.label(line3, statusText, 10, statusCol, bold = item.status == PlanItemStatus.COMPLETED || item.status == PlanItemStatus.READING).apply {
+            fontFeatureSettings = "tnum"
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            (layoutParams as LinearLayout.LayoutParams).bottomMargin = 0
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { if (display.trailingLabel.isNotBlank()) marginEnd = ui.dp(8) }
+        }
+        if (display.trailingLabel.isNotBlank()) {
+            ui.label(line3, display.trailingLabel, 10, ui.muted).apply {
+                fontFeatureSettings = "tnum"
+                maxLines = 1
+                layoutParams = LinearLayout.LayoutParams(-2, -2)
+            }
         }
     }
 
