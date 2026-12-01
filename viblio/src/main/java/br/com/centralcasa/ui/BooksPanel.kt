@@ -5361,7 +5361,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
         }
         val retroMid=ui.column()
         retroCard.addView(retroMid,LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=ui.dp(10)})
-        retroMid.addView(gText("Retrospectiva $heatmapYear",16.5f,ui.text,serif=true),LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(3)})
+        retroMid.addView(gText("Retrospectiva",16.5f,ui.text,serif=true),LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(3)})
         retroMid.addView(gText(retroSub,11f,ui.muted).apply {fontFeatureSettings="tnum";maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END},LinearLayout.LayoutParams(-1,-2))
         retroCard.addView(gText("→",18f,mint),LinearLayout.LayoutParams(-2,-2))
     }
@@ -5422,14 +5422,6 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
             }
             header.addView(View(activity),LinearLayout.LayoutParams(0,1,1f))
             if(activePlanPanel!=null){
-                header.addView(
-                    gText("Lista",12f,ui.muted).apply {
-                        tag="plan-export-list";isFocusable=true
-                        setPadding(ui.dp(8),ui.dp(6),ui.dp(8),ui.dp(6))
-                        setOnClickListener {activePlanPanel.openExportListDialog()}
-                    },
-                    LinearLayout.LayoutParams(-2,-2).apply {marginEnd=ui.dp(4)},
-                )
                 header.addView(
                     gText("Ajustar",12f,mint,medium=true).apply {
                         tag="goal-configure";isFocusable=true
@@ -5736,7 +5728,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
                 setImageDrawable(br.com.viblio.ui.ViblioBookMarkDrawable(mint,Color.WHITE))
                 importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
             },LinearLayout.LayoutParams(ui.dp(14),ui.dp(14)).apply {marginEnd=ui.dp(5)})
-            ui.label(retroHead,"RETROSPECTIVA $heatmapYear",10,mint,true).apply {
+            ui.label(retroHead,"RETROSPECTIVA",10,mint,true).apply {
                 letterSpacing=0.08f
                 (layoutParams as LinearLayout.LayoutParams).bottomMargin=0
             }

@@ -73,5 +73,31 @@ internal object ClubFormatting {
             else -> "faltam $remaining págs"
         }
     }
+
+    /** Formats a discussion timestamp naturally in Portuguese: "03/12 às 23h" or "03/12 às 23h30". */
+    fun formatStageSchedule(epochMs: Long, tz: java.util.TimeZone = java.util.TimeZone.getDefault()): String {
+        if (epochMs <= 0L) return ""
+        val cal = java.util.Calendar.getInstance(tz).apply { timeInMillis = epochMs }
+        val day = cal.get(java.util.Calendar.DAY_OF_MONTH)
+        val month = cal.get(java.util.Calendar.MONTH) + 1
+        val hour = cal.get(java.util.Calendar.HOUR_OF_DAY)
+        val minute = cal.get(java.util.Calendar.MINUTE)
+        val datePart = "%02d/%02d".format(day, month)
+        val timePart = if (minute == 0) "${hour}h" else "%dh%02d".format(hour, minute)
+        return "$datePart às $timePart"
+    }
+
+    /** Concise comment count placed beside the Conversar action on the active stage. */
+    fun stageCommentsSummary(comments: Long, unread: Long): String {
+        if (comments <= 0L) return ""
+        val base = countLabel(comments, "comentário", "comentários")
+        return if (unread > 0L) "$base (${countLabel(unread, "nova", "novas")})" else base
+    }
+
+    /** Concise clickable comment link on past stages. */
+    fun pastStageCommentsLabel(comments: Long, unread: Long): String {
+        if (comments <= 0L) return "Conversa ›"
+        return "${stageCommentsSummary(comments, unread)} ›"
+    }
 }
 

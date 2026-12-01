@@ -67,5 +67,28 @@ class ClubFormattingTest {
         assertEquals("falta 1 pág", ClubFormatting.stageProgressLabel(199L, 200L))
         assertEquals("faltam 70 págs", ClubFormatting.stageProgressLabel(130L, 200L))
     }
+
+    @Test
+    fun formatsStageScheduleAndCommentsNaturallyWithoutDots() {
+        val utc = java.util.TimeZone.getTimeZone("UTC")
+        val calZero = java.util.Calendar.getInstance(utc).apply {
+            clear()
+            set(2026, java.util.Calendar.DECEMBER, 3, 23, 0, 0)
+        }
+        val calHalf = java.util.Calendar.getInstance(utc).apply {
+            clear()
+            set(2026, java.util.Calendar.DECEMBER, 3, 23, 30, 0)
+        }
+        assertEquals("03/12 às 23h", ClubFormatting.formatStageSchedule(calZero.timeInMillis, utc))
+        assertEquals("03/12 às 23h30", ClubFormatting.formatStageSchedule(calHalf.timeInMillis, utc))
+        assertEquals("", ClubFormatting.formatStageSchedule(0L, utc))
+
+        assertEquals("", ClubFormatting.stageCommentsSummary(0L, 0L))
+        assertEquals("2 comentários", ClubFormatting.stageCommentsSummary(2L, 0L))
+        assertEquals("2 comentários (1 nova)", ClubFormatting.stageCommentsSummary(2L, 1L))
+        assertEquals("Conversa ›", ClubFormatting.pastStageCommentsLabel(0L, 0L))
+        assertEquals("5 comentários ›", ClubFormatting.pastStageCommentsLabel(5L, 0L))
+        assertEquals("5 comentários (2 novas) ›", ClubFormatting.pastStageCommentsLabel(5L, 2L))
+    }
 }
 

@@ -76,15 +76,23 @@ class UpdaterChecks(unittest.TestCase):
     def test_first_update_refuses_an_older_package_than_existing_guides(self):
         (self.api/'UPDATE_0_2_2.md').write_text('existing installation')
         (self.api/'UPDATE_0_1_8.md').write_text('old guide')
-        self.assertEqual(u.legacy_floor(self.api), (0,2,2))
+        self.assertEqual(u.legacy_floor(self.api), (0,2,2,0))
         self.assertLess(u.version('0.2.1'),u.legacy_floor(self.api))
+        (self.api/'UPDATE_0_9_9_6.md').write_text('4-part guide')
+        self.assertEqual(u.legacy_floor(self.api), (0,9,9,6))
+        self.assertLess(u.version('0.9.8'),u.legacy_floor(self.api))
     def test_zip_rejects_unbounded_alternative_compression(self):
         path=self.package()
         with zipfile.ZipFile(path,'a') as z:z.writestr('app/extra',b'data',compress_type=zipfile.ZIP_BZIP2)
         with self.assertRaises(u.UpdateError):u.unpack(path,self.root/'out')
     def test_version_sort_is_numeric(self):
         self.assertGreater(u.version('0.2.10'),u.version('0.2.9'))
+        self.assertGreater(u.version('0.9.9.6'),u.version('0.9.8'))
+        self.assertGreater(u.version('0.9.9.10'),u.version('0.9.9.6'))
+        self.assertGreater(u.version('0.9.10'),u.version('0.9.9.6'))
+        self.assertIsNotNone(u.PACKAGE.fullmatch('viblio-api-0.9.9.6.zip'))
         with self.assertRaises(u.UpdateError):u.version('0.2.2;rm')
+        with self.assertRaises(u.UpdateError):u.version('0.9.9.6.1')
     def test_ledger_skips_applied_migrations_and_refuses_changed_history(self):
         updater=u.Updater(self.config);path=self.staged/'migrations/006_test.sql'
         with patch.object(updater,'ledger',return_value={path.name:u.sha(path)}):self.assertEqual(updater.pending([path]),[])

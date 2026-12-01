@@ -19,7 +19,7 @@ import zipfile
 from dataclasses import dataclass
 
 CHECKSUMS = 'https://raw.githubusercontent.com/Valtecir-C-Heckert/Viblio/main/downloads/SHA256SUMS'
-PACKAGE = re.compile(r'viblio-api-(\d+\.\d+\.\d+)\.zip')
+PACKAGE = re.compile(r'viblio-api-(\d+\.\d+\.\d+(?:\.\d+)?)\.zip')
 MIGRATION = re.compile(r'\d{3,}_[a-z0-9_]+\.sql')
 MAX_ZIP = 256 * 1024**2
 MAX_EXPANDED = 512 * 1024**2
@@ -29,18 +29,20 @@ class UpdateError(Exception):
 
 
 def version(value):
-    if not re.fullmatch(r'\d+\.\d+\.\d+', value):
-        raise UpdateError('Use uma versão como 0.2.2.')
-    return tuple(map(int, value.split('.')))
+    if not re.fullmatch(r'\d+\.\d+\.\d+(?:\.\d+)?', value):
+        raise UpdateError('Use uma versão como 0.2.2 ou 0.9.9.6.')
+    parts = tuple(map(int, value.split('.')))
+    return parts + (0,) * (4 - len(parts))
 
 
 def legacy_floor(api):
     """Legacy ZIPs shipped update guides before installation markers existed."""
     known = []
     for path in api.glob('UPDATE_*.md'):
-        match = re.fullmatch(r'UPDATE_(\d+)_(\d+)_(\d+)\.md', path.name)
+        match = re.fullmatch(r'UPDATE_(\d+)_(\d+)_(\d+)(?:_(\d+))?\.md', path.name)
         if match:
-            known.append(tuple(map(int, match.groups())))
+            parts = tuple(int(g) for g in match.groups() if g is not None)
+            known.append(parts + (0,) * (4 - len(parts)))
     return max(known) if known else None
 
 

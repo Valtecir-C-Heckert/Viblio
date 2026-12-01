@@ -153,24 +153,18 @@ object AnnualPlanExportRenderer {
         val bmp = Bitmap.createBitmap(PNG_WIDTH, height, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
 
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(
-                0f, 0f, 0f, height.toFloat(),
-                intArrayOf(0xFF191612.toInt(), 0xFF11100F.toInt(), 0xFF151310.toInt()),
-                floatArrayOf(0f, 0.5f, 1f),
+        c.drawColor(0xFF0E1013.toInt())
+        val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                PNG_WIDTH * 0.5f,
+                0f,
+                PNG_WIDTH * 0.9f,
+                intArrayOf(Color.argb(24, Color.red(accent), Color.green(accent), Color.blue(accent)), Color.TRANSPARENT),
+                floatArrayOf(0f, 1f),
                 Shader.TileMode.CLAMP,
             )
         }
-        c.drawRect(0f, 0f, PNG_WIDTH.toFloat(), height.toFloat(), bgPaint)
-
-        // Outer editorial frame
-        val frameInset = 34f
-        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 2f
-            color = Color.argb(110, Color.red(accent), Color.green(accent), Color.blue(accent))
-        }
-        c.drawRect(frameInset, frameInset, PNG_WIDTH - frameInset, height - frameInset, borderPaint)
+        c.drawRect(0f, 0f, PNG_WIDTH.toFloat(), height * 0.35f, glow)
 
         val kickerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = accent

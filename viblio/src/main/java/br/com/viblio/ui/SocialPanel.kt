@@ -1524,7 +1524,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
             val reached=members.count {it.n("page")>=s.n("page_limit")}
             val comments=s.n("comments")
             val unread=s.n("unread")
-            val myStageDelta=ClubFormatting.stageProgressLabel(myPage,s.n("page_limit"))
+            val scheduleLabel=ClubFormatting.formatStageSchedule(instant(s.s("discuss_at")))
             if(isCurrent){
                 val panel=stripeCard(root,"club-stage:${s.s("id")}",ui)
                 val topRow=ui.row().apply {gravity=Gravity.CENTER_VERTICAL};panel.addView(topRow,LinearLayout.LayoutParams(-1,-2))
@@ -1532,11 +1532,11 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                 text(topRow,if(isOpen)"Conversa aberta" else "Agendada",10,if(isOpen)ui.accent else ui.muted).layoutParams=LinearLayout.LayoutParams(-2,-2)
                 title(panel,"Até a página ${s.n("page_limit")}",22).apply {layoutParams=LinearLayout.LayoutParams(-1,-2).apply {topMargin=ui.dp(2);bottomMargin=ui.dp(4)}}
                 val meta=ui.row();panel.addView(meta,LinearLayout.LayoutParams(-1,-2))
-                text(meta,"Discussão · ${date(instant(s.s("discuss_at")),"dd/MM, HH'h'mm")}",10,ui.muted).layoutParams=LinearLayout.LayoutParams(0,-2,1f)
-                text(meta,"$reached/${members.size} chegaram · $myStageDelta",10,ui.muted).layoutParams=LinearLayout.LayoutParams(-2,-2)
+                text(meta,scheduleLabel,10,ui.muted).layoutParams=LinearLayout.LayoutParams(0,-2,1f)
+                text(meta,"$reached/${members.size} chegaram",10,ui.muted).layoutParams=LinearLayout.LayoutParams(-2,-2)
                 line(panel,margin=8)
                 val footer=ui.row().apply {gravity=Gravity.CENTER_VERTICAL};panel.addView(footer,LinearLayout.LayoutParams(-1,-2))
-                val stats=ClubFormatting.countLabel(comments,"comentário","comentários")+(if(unread>0)" · ${ClubFormatting.countLabel(unread,"nova","novas")}" else "")
+                val stats=ClubFormatting.stageCommentsSummary(comments,unread)
                 text(footer,stats,11,if(unread>0)ui.accent else ui.muted).layoutParams=LinearLayout.LayoutParams(0,-2,1f)
                 action(footer,"Conversar →",primary=isOpen){openDiscussion(s)}.apply {isEnabled=isOpen && !busy;tag="club-discussion:${s.s("id")}"}
             }else if(isPast){
@@ -1549,9 +1549,9 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                 root.addView(rowCard,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(8)})
                 TextView(activity).apply {text="✓";textSize=12f;setTextColor(ui.accent);rowCard.addView(this,LinearLayout.LayoutParams(-2,-2).apply {marginEnd=ui.dp(10)})}
                 val info=ui.column();rowCard.addView(info,LinearLayout.LayoutParams(0,-2,1f))
-                text(info,"Etapa ${index+1} · até pág. ${s.n("page_limit")}",13,ui.text)
-                text(info,"$reached/${members.size} chegaram · $myStageDelta · ${date(instant(s.s("discuss_at")),"dd/MM")}",10,ui.muted)
-                val badgeText=if(unread>0)"$comments · $unread novas ›" else "$comments ›"
+                text(info,"Até pág. ${s.n("page_limit")}",13,ui.text)
+                text(info,"$reached/${members.size} chegaram · ${date(instant(s.s("discuss_at")),"dd/MM")}",10,ui.muted)
+                val badgeText=ClubFormatting.pastStageCommentsLabel(comments,unread)
                 TextView(activity).apply {
                     text=badgeText;textSize=11f;setTextColor(ui.accent);typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
                     tag="club-discussion:${s.s("id")}";isEnabled=!busy;isFocusable=true
@@ -1569,8 +1569,8 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                 val lockIcon=ImageView(activity).apply {setImageDrawable(ui.symbol("lock",ui.muted,14))}
                 rowCard.addView(lockIcon,LinearLayout.LayoutParams(ui.dp(16),ui.dp(16)).apply {marginEnd=ui.dp(10)})
                 val info=ui.column();rowCard.addView(info,LinearLayout.LayoutParams(0,-2,1f))
-                text(info,"Etapa ${index+1} · até pág. ${s.n("page_limit")}",13,ui.muted)
-                text(info,"$reached/${members.size} chegaram · $myStageDelta",10,ui.muted)
+                text(info,"Até pág. ${s.n("page_limit")}",13,ui.muted)
+                text(info,"$reached/${members.size} chegaram",10,ui.muted)
                 TextView(activity).apply {
                     text=date(instant(s.s("discuss_at")),"dd/MM");textSize=11f;setTextColor(ui.muted)
                     tag="club-discussion:${s.s("id")}";isEnabled=false
@@ -1758,7 +1758,8 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                 val reached=members.count {it.n("page")>=s.n("page_limit")}
                 val comments=s.n("comments")
                 val unread=s.n("unread")
-                val myStageDelta=ClubFormatting.stageProgressLabel(myPage,s.n("page_limit"))
+                val discussMs=instant(s.s("discuss_at"))
+                val scheduleLabel=ClubFormatting.formatStageSchedule(discussMs)
 
                 val spineColor=if(isPast)ui.tint(ui.accent,100) else hairline
                 val spineX=ui.dp(11).toFloat()
@@ -1827,7 +1828,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
 
                 if(isCurrent){
                     val headLine=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
-                    contentCol.addView(headLine,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(3)})
+                    contentCol.addView(headLine,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(4)})
                     headLine.addView(
                         gText("Até pág. ${s.n("page_limit")}",18f,ui.text,serif=true),
                         LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=ui.dp(8)},
@@ -1836,14 +1837,19 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                         gText(if(isOpen)"● Aberta" else "Agendada",10.5f,if(isOpen)ui.accent else ui.muted,medium=isOpen),
                         LinearLayout.LayoutParams(-2,-2),
                     )
-                    val metaParts=mutableListOf(date(instant(s.s("discuss_at")),"dd/MM · HH'h'mm"),"$reached/${members.size} chegaram",myStageDelta)
-                    if(comments>0) metaParts.add(ClubFormatting.countLabel(comments,"comentário","comentários"))
-                    if(unread>0) metaParts.add("${ClubFormatting.countLabel(unread,"nova","novas")}")
-                    contentCol.addView(
-                        gText(metaParts.joinToString(" · "),11f,if(unread>0)ui.accent else ui.muted).apply {fontFeatureSettings="tnum"},
-                        LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(10)},
+                    val metaLine=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
+                    contentCol.addView(metaLine,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(11)})
+                    metaLine.addView(
+                        gText(scheduleLabel,11f,ui.muted).apply {fontFeatureSettings="tnum"},
+                        LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=ui.dp(8)},
                     )
-                    contentCol.addView(
+                    metaLine.addView(
+                        gText("$reached/${members.size} chegaram",11f,ui.muted).apply {fontFeatureSettings="tnum"},
+                        LinearLayout.LayoutParams(-2,-2),
+                    )
+                    val ctaRow=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
+                    contentCol.addView(ctaRow,LinearLayout.LayoutParams(-1,-2))
+                    ctaRow.addView(
                         gText("Conversar →",12f,if(isOpen)ui.background else ui.muted,medium=true).apply {
                             tag="club-discussion:${s.s("id")}"
                             isEnabled=isOpen && !busy;isFocusable=isOpen
@@ -1853,35 +1859,69 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                         },
                         LinearLayout.LayoutParams(-2,-2),
                     )
+                    val commentSummary=ClubFormatting.stageCommentsSummary(comments,unread)
+                    if(commentSummary.isNotBlank()){
+                        ctaRow.addView(
+                            gText(commentSummary,11.5f,if(unread>0)ui.accent else ui.muted,medium=unread>0).apply {
+                                fontFeatureSettings="tnum"
+                                setPadding(ui.dp(12),ui.dp(6),0,ui.dp(6))
+                                if(isOpen){
+                                    isFocusable=true
+                                    setOnClickListener {if(!busy) openDiscussion(s)}
+                                }
+                            },
+                            LinearLayout.LayoutParams(-2,-2),
+                        )
+                    }
                 }else if(isPast){
-                    val rowLine=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
-                    contentCol.addView(rowLine,LinearLayout.LayoutParams(-1,-2))
-                    val left=ui.column()
-                    rowLine.addView(left,LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=ui.dp(8)})
-                    left.addView(gText("Até pág. ${s.n("page_limit")} · ${date(instant(s.s("discuss_at")),"dd/MM")}",13f,ui.text),LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(2)})
-                    left.addView(gText("$reached/${members.size} chegaram · $myStageDelta",10.5f,ui.muted).apply {fontFeatureSettings="tnum"},LinearLayout.LayoutParams(-1,-2))
-                    val badge=if(unread>0)"$comments · $unread novas ›" else "$comments ›"
-                    rowLine.addView(
-                        gText(badge,11.5f,ui.accent,medium=true).apply {
+                    val topLine=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
+                    contentCol.addView(topLine,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(3)})
+                    topLine.addView(
+                        gText("Até pág. ${s.n("page_limit")}",13.5f,ui.text,medium=true),
+                        LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=ui.dp(8)},
+                    )
+                    topLine.addView(
+                        gText(date(discussMs,"dd/MM"),10.5f,ui.muted).apply {fontFeatureSettings="tnum"},
+                        LinearLayout.LayoutParams(-2,-2),
+                    )
+                    val subLine=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
+                    contentCol.addView(subLine,LinearLayout.LayoutParams(-1,-2))
+                    subLine.addView(
+                        gText("$reached/${members.size} chegaram",11f,ui.muted).apply {fontFeatureSettings="tnum"},
+                        LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=ui.dp(8)},
+                    )
+                    subLine.addView(
+                        gText(ClubFormatting.pastStageCommentsLabel(comments,unread),11.5f,ui.accent,medium=true).apply {
                             tag="club-discussion:${s.s("id")}";isEnabled=!busy;isFocusable=true
-                            setPadding(ui.dp(8),ui.dp(6),0,ui.dp(6))
+                            fontFeatureSettings="tnum"
+                            setPadding(ui.dp(8),ui.dp(2),0,ui.dp(2))
                             setOnClickListener {if(!busy)openDiscussion(s)}
                         },
                         LinearLayout.LayoutParams(-2,-2),
                     )
                 }else {
-                    val rowLine=ui.row().apply {gravity=Gravity.CENTER_VERTICAL;alpha=0.62f}
-                    contentCol.addView(rowLine,LinearLayout.LayoutParams(-1,-2))
-                    val left=ui.column()
-                    rowLine.addView(left,LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=ui.dp(8)})
-                    left.addView(gText("Até pág. ${s.n("page_limit")} · ${date(instant(s.s("discuss_at")),"dd/MM")}",13f,ui.muted),LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(2)})
-                    left.addView(gText("$reached/${members.size} chegaram · $myStageDelta",10.5f,ui.muted).apply {fontFeatureSettings="tnum"},LinearLayout.LayoutParams(-1,-2))
-                    rowLine.addView(
+                    val wrap=ui.column().apply {alpha=0.62f}
+                    contentCol.addView(wrap,LinearLayout.LayoutParams(-1,-2))
+                    val topLine=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
+                    wrap.addView(topLine,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(3)})
+                    topLine.addView(
+                        gText("Até pág. ${s.n("page_limit")}",13.5f,ui.muted,medium=true),
+                        LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=ui.dp(8)},
+                    )
+                    topLine.addView(
+                        gText(date(discussMs,"dd/MM"),10.5f,ui.muted).apply {fontFeatureSettings="tnum"},
+                        LinearLayout.LayoutParams(-2,-2).apply {marginEnd=ui.dp(6)},
+                    )
+                    topLine.addView(
                         ImageView(activity).apply {
                             tag="club-discussion:${s.s("id")}";isEnabled=false
-                            setImageDrawable(ui.symbol("lock",ui.muted,14))
+                            setImageDrawable(ui.symbol("lock",ui.muted,13))
                         },
-                        LinearLayout.LayoutParams(ui.dp(15),ui.dp(15)),
+                        LinearLayout.LayoutParams(ui.dp(14),ui.dp(14)),
+                    )
+                    wrap.addView(
+                        gText("$reached/${members.size} chegaram",11f,ui.muted).apply {fontFeatureSettings="tnum"},
+                        LinearLayout.LayoutParams(-1,-2),
                     )
                 }
             }
