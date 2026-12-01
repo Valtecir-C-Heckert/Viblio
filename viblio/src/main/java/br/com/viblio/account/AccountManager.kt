@@ -116,7 +116,8 @@ class AccountManager(private val activity:Activity,private val changed:()->Unit,
                     consecutiveFailures=0;retryAfter=0
                     done(value)
                 },{error->
-                    if(error is AccountFailure && error.code==401 && signedIn){
+                    val expiredSession=error is AccountFailure && error.code==401 && signedIn
+                    if(expiredSession){
                         secret.clear();session=null;syncError=false;consecutiveFailures=0;retryAfter=0
                         br.com.viblio.ui.SocialCache(activity).clearAll()
                         br.com.viblio.reminder.SocialNotifier.clearState(activity)
@@ -125,7 +126,7 @@ class AccountManager(private val activity:Activity,private val changed:()->Unit,
                     status=if(error is java.net.ConnectException || error is java.net.SocketTimeoutException)"Servidor indisponível. Sua Estante continua no aparelho." else error.message ?: "Não foi possível concluir."
                     consecutiveFailures=(consecutiveFailures+1).coerceAtMost(10)
                     retryAfter=System.currentTimeMillis()+nextRetryDelayMs(consecutiveFailures)
-                    if(modal)toast(status);changed()
+                    if(modal || expiredSession)toast(status);changed()
                 })}finally {resumePending()}
             }
         }

@@ -210,7 +210,7 @@ class AnnualPlanPanel(
 
     fun onPurchaseBookPicked(entryId: String, book: LibraryBook?, cycleId: String? = null) {
         if (closed) return
-        goalsHost().openPurchaseRedeemWithBook(entryId, book?.title.orEmpty(), cycleId)
+        goalsHost().openPurchaseRedeemWithBook(entryId, book, cycleId)
     }
 
     /** Called after the user taps a book on the real Shelf in selection mode. */

@@ -45,4 +45,33 @@ internal object ClubFormatting {
             words.firstOrNull()?.take(maxChars)?.uppercase() ?: "?"
         }
     }
+
+    /** Pages remaining from [myPage] to the next club stage (or book completion if past all stages). */
+    fun nextGoalRemainingPages(myPage: Long, totalPages: Long, stageLimits: List<Long>): Long {
+        val current = myPage.coerceAtLeast(0L)
+        val bookTotal = totalPages.coerceAtLeast(0L)
+        val nextStage = stageLimits.filter { it > current }.minOrNull()
+        val target = nextStage ?: bookTotal
+        return (target - current).coerceAtLeast(0L)
+    }
+
+    /** Concise single-phrase next goal indicator (pages only, no pace or stage suffix). */
+    fun nextGoalLabel(myPage: Long, totalPages: Long, stageLimits: List<Long>): String {
+        val remaining = nextGoalRemainingPages(myPage, totalPages, stageLimits)
+        return when {
+            remaining <= 0L -> "Leitura concluída ✓"
+            remaining == 1L -> "Falta 1 página"
+            else -> "Faltam $remaining páginas"
+        }
+    }
+
+    fun stageProgressLabel(myPage: Long, pageLimit: Long): String {
+        val remaining = (pageLimit - myPage.coerceAtLeast(0L)).coerceAtLeast(0L)
+        return when {
+            remaining <= 0L -> "✓ chegou"
+            remaining == 1L -> "falta 1 pág"
+            else -> "faltam $remaining págs"
+        }
+    }
 }
+

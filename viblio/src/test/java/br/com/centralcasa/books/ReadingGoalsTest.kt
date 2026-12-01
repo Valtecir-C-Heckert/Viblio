@@ -45,4 +45,31 @@ class ReadingGoalsTest {
         val updated=ReadingGoals.updateCyclePurchased(afterFirst,afterFirst.cycles.single().id,listOf("Duna","Messias de Duna"))
         assertEquals(listOf("Duna","Messias de Duna"),updated.cycles.single().purchased)
     }
+    @Test fun resolvesPurchasedBookCoversFromSavedRecordAndLegacyTitleFallback(){
+        val shelfBooks=listOf(
+            book("1"),book("2"),book("3"),
+            LibraryBook(id="bought-1",title="O Nome do Vento",totalPages=656,currentPage=0,cover="vento.jpg",updatedAt=now),
+            LibraryBook(id="bought-2",title="Duna",totalPages=680,currentPage=0,cover="duna.jpg",updatedAt=now),
+        )
+        val sessions=listOf("1","2","3").map {session(id=it,book=it)}
+        val g=goal(GoalMetric.PURCHASE,3)
+        val p=ReadingGoals.progress(g,shelfBooks,sessions,now)
+        // Legacy cycle with only title string automatically resolves cover from Shelf
+        val legacy=ReadingGoals.purchase(g,p,now,listOf("o nome do vento"))
+        val resolvedLegacy=ReadingGoals.resolvePurchasedBooks(legacy.cycles.single(),shelfBooks)
+        assertEquals(1,resolvedLegacy.size)
+        assertEquals("bought-1",resolvedLegacy.single().bookId)
+        assertEquals("vento.jpg",resolvedLegacy.single().cover)
+        // Explicit purchasedBooks record updates cleanly and drops stale cover on edit
+        val edited=ReadingGoals.updateCyclePurchased(
+            legacy,
+            legacy.cycles.single().id,
+            listOf("Duna"),
+            listOf(GoalPurchasedBook("bought-2","Duna","duna.jpg")),
+        )
+        val resolvedEdited=ReadingGoals.resolvePurchasedBooks(edited.cycles.single(),shelfBooks)
+        assertEquals("bought-2",resolvedEdited.single().bookId)
+        assertEquals("duna.jpg",resolvedEdited.single().cover)
+    }
 }
+

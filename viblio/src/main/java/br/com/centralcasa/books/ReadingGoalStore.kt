@@ -27,6 +27,11 @@ class ReadingGoalStore(context:Context) {
         .put("cycles",JSONArray().also {a->g.cycles.forEach {c->
             val obj=JSONObject().put("id",c.id).put("at",c.at).put("reward",c.reward).put("books",JSONArray().also {b->c.books.forEach {b.put(credit(it))}})
             if(c.purchased.isNotEmpty()) obj.put("purchased",JSONArray(c.purchased))
+            if(c.purchasedBooks.isNotEmpty()) obj.put("purchasedBooks",JSONArray().also {pb->
+                c.purchasedBooks.forEach {item->
+                    pb.put(JSONObject().put("bookId",item.bookId).put("title",item.title).put("cover",item.cover))
+                }
+            })
             a.put(obj)
         }}).toString()
     private fun decode(raw:String):ReadingGoal {
@@ -45,7 +50,20 @@ class ReadingGoalStore(context:Context) {
                     require(pArr.length()<=100)
                     (0 until pArr.length()).mapNotNull {idx->pArr.optString(idx,"").trim().take(200).ifEmpty {null}}
                 }
-                GoalCycle(c.getString("id"),c.getLong("at"),c.getInt("reward"),(0 until b.length()).map {n->val v=b.getJSONObject(n);GoalCredit(v.getString("bookId"),v.getString("title"),v.getString("author"),v.getString("cover"),v.getLong("at"))},purchased)
+                val pbArr=c.optJSONArray("purchasedBooks")
+                val purchasedBooks=if(pbArr==null) emptyList() else {
+                    require(pbArr.length()<=100)
+                    (0 until pbArr.length()).mapNotNull {idx->
+                        val obj=pbArr.optJSONObject(idx) ?: return@mapNotNull null
+                        val title=obj.optString("title","").trim().take(500)
+                        if(title.isEmpty()) null else GoalPurchasedBook(
+                            bookId=obj.optString("bookId","").trim().take(200),
+                            title=title,
+                            cover=obj.optString("cover","").trim().take(200),
+                        )
+                    }
+                }
+                GoalCycle(c.getString("id"),c.getLong("at"),c.getInt("reward"),(0 until b.length()).map {n->val v=b.getJSONObject(n);GoalCredit(v.getString("bookId"),v.getString("title"),v.getString("author"),v.getString("cover"),v.getLong("at"))},purchased,purchasedBooks)
             }).validated()
     }
 }

@@ -64,14 +64,21 @@ class Reset(BaseModel):
     password:str=Field(min_length=12,max_length=128)
 class InviteInput(BaseModel): days:int=Field(default=7,ge=1,le=30)
 
+SESSION_TTL = timedelta(days=90)
+SESSION_RENEW_WINDOW = timedelta(days=89)
+
 def mount_accounts(app,connect,install_key,source,limits):
     from .security import client_peer
     bearer=HTTPBearer(auto_error=False)
     def lookup(token,request=None):
         if not token or len(token)>200: raise HTTPException(401,'Entre novamente para acessar sua conta.')
+        token_hash=digest(token)
         with connect() as db:
-            user=db.execute('SELECT u.id,u.email,u.is_admin,u.username FROM public.viblio_users u JOIN public.viblio_sessions s ON s.user_id=u.id WHERE s.token_hash=%s AND s.expires_at>now()',(digest(token),)).fetchone()
-        if not user: raise HTTPException(401,'Sua sessão expirou. Entre novamente; a Estante local está preservada.')
+            user=db.execute('SELECT u.id,u.email,u.is_admin,u.username,s.expires_at FROM public.viblio_users u JOIN public.viblio_sessions s ON s.user_id=u.id WHERE s.token_hash=%s AND s.expires_at>now()',(token_hash,)).fetchone()
+            if not user: raise HTTPException(401,'Sua sessão expirou. Entre novamente; a Estante local está preservada.')
+            now_utc=datetime.now(timezone.utc)
+            if user['expires_at']<now_utc+SESSION_RENEW_WINDOW:
+                db.execute('UPDATE public.viblio_sessions SET expires_at=%s WHERE token_hash=%s AND expires_at>now()',(now_utc+SESSION_TTL,token_hash))
         if request is not None:limits.account(user,request)
         return user
     def current(request:Request,credentials:Annotated[HTTPAuthorizationCredentials|None,Depends(bearer)]):return lookup(credentials.credentials if credentials else '',request)
@@ -84,7 +91,7 @@ def mount_accounts(app,connect,install_key,source,limits):
     def session(db,user):
         token=secrets.token_urlsafe(32)
         db.execute('DELETE FROM public.viblio_sessions WHERE expires_at<now()')
-        db.execute('INSERT INTO public.viblio_sessions(token_hash,user_id) VALUES (%s,%s)',(digest(token),user['id']))
+        db.execute('INSERT INTO public.viblio_sessions(token_hash,user_id,expires_at) VALUES (%s,%s,%s)',(digest(token),user['id'],datetime.now(timezone.utc)+SESSION_TTL))
         return dict(token=token,user=public(user))
     def throttle(request,email,action,email_limit=12,peer_limit=120):
         raw_peer=request.client.host if request.client else 'local'

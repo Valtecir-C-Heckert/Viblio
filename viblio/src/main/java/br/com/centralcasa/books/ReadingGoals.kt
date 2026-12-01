@@ -5,7 +5,8 @@ import java.util.UUID
 enum class GoalMetric(val label:String){BOOKS("Livros"),PAGES("Páginas"),PURCHASE("Próxima compra")}
 enum class GoalPeriod(val label:String){DAY("Dia"),WEEK("Semana"),MONTH("Mês"),YEAR("Ano"),CONTINUOUS("Ciclo contínuo")}
 data class GoalCredit(val bookId:String,val title:String,val author:String,val cover:String,val at:Long,val pages:Long=0,val sessionIds:List<String> = emptyList())
-data class GoalCycle(val id:String=UUID.randomUUID().toString(),val at:Long,val reward:Int,val books:List<GoalCredit>,val purchased:List<String> = emptyList())
+data class GoalPurchasedBook(val bookId:String="",val title:String,val cover:String="")
+data class GoalCycle(val id:String=UUID.randomUUID().toString(),val at:Long,val reward:Int,val books:List<GoalCredit>,val purchased:List<String> = emptyList(),val purchasedBooks:List<GoalPurchasedBook> = emptyList())
 data class ReadingGoal(val id:String=UUID.randomUUID().toString(),val name:String,val metric:GoalMetric,val target:Int,val reward:Int=1,val period:GoalPeriod=GoalPeriod.YEAR,val kind:String="book",val createdAt:Long,val fromAt:Long=createdAt,val baseline:Map<String,Int>,val excluded:Set<String>,val cycles:List<GoalCycle> = emptyList()) {
     fun validated():ReadingGoal {
         require(UUID.fromString(id).toString()==id && name.isNotBlank() && name.length<=80)
@@ -17,6 +18,7 @@ data class ReadingGoal(val id:String=UUID.randomUUID().toString(),val name:Strin
         cycles.forEach {cycle->
             require(cycle.at>=createdAt && cycle.reward in 1..100 && cycle.books.size in 1..100)
             require(cycle.purchased.size<=100 && cycle.purchased.all {it.isNotBlank() && it.length<=200})
+            require(cycle.purchasedBooks.size<=100 && cycle.purchasedBooks.all {it.bookId.length<=200 && it.title.isNotBlank() && it.title.length<=500 && it.cover.length<=200})
             require(UUID.fromString(cycle.id).toString()==cycle.id)
             cycle.books.forEach {require(it.bookId.length in 1..200 && it.title.length<=500 && it.author.length<=200 && it.cover.length<=200 && it.at>=createdAt && used.add(it.bookId))}
         }
@@ -58,18 +60,47 @@ object ReadingGoals {
     /** Books read toward the next (not-yet-unlocked) cycle beyond any stacked cycles. */
     fun currentCycleProgress(goal:ReadingGoal,progress:GoalProgress):Int =
         if(goal.metric!=GoalMetric.PURCHASE || goal.target<=0) 0 else (progress.value%goal.target).toInt().coerceAtLeast(0)
-    fun purchase(goal:ReadingGoal,progress:GoalProgress,now:Long,purchased:List<String> = emptyList()):ReadingGoal {
+    private fun sanitizePurchasedBooks(books:List<GoalPurchasedBook>):List<GoalPurchasedBook> =
+        books.mapNotNull {pb->
+            val t=pb.title.trim().take(500)
+            if(t.isEmpty()) null else GoalPurchasedBook(pb.bookId.trim().take(200),t,pb.cover.trim().take(200))
+        }.take(100)
+    fun purchase(goal:ReadingGoal,progress:GoalProgress,now:Long,purchased:List<String> = emptyList(),purchasedBooks:List<GoalPurchasedBook> = emptyList()):ReadingGoal {
         require(goal.metric==GoalMetric.PURCHASE && progress.value>=goal.target && progress.credits.size>=goal.target && progress.value==progress.credits.size.toLong()){"A compra ainda não foi liberada."}
         require(goal.cycles.size<256){"Histórico cheio. Crie uma nova meta para continuar."}
-        val clean=purchased.map {it.trim().take(200)}.filter {it.isNotEmpty()}.take(100)
-        return goal.copy(cycles=goal.cycles+GoalCycle(at=now,reward=goal.reward,books=progress.credits.take(goal.target),purchased=clean)).validated()
+        val cleanBooks=sanitizePurchasedBooks(purchasedBooks)
+        val clean=(if(purchased.isNotEmpty()) purchased else cleanBooks.map {it.title}).map {it.trim().take(200)}.filter {it.isNotEmpty()}.take(100)
+        return goal.copy(cycles=goal.cycles+GoalCycle(at=now,reward=goal.reward,books=progress.credits.take(goal.target),purchased=clean,purchasedBooks=cleanBooks)).validated()
     }
-    fun updateCyclePurchased(goal:ReadingGoal,cycleId:String,purchased:List<String>):ReadingGoal {
-        val clean=purchased.map {it.trim().take(200)}.filter {it.isNotEmpty()}.take(100)
+    fun updateCyclePurchased(goal:ReadingGoal,cycleId:String,purchased:List<String>,purchasedBooks:List<GoalPurchasedBook> = emptyList()):ReadingGoal {
+        val cleanBooks=sanitizePurchasedBooks(purchasedBooks)
+        val clean=(if(purchased.isNotEmpty()) purchased else cleanBooks.map {it.title}).map {it.trim().take(200)}.filter {it.isNotEmpty()}.take(100)
         val idx=goal.cycles.indexOfFirst {it.id==cycleId}
         require(idx>=0){"Ciclo não encontrado."}
         val next=goal.cycles.toMutableList()
-        next[idx]=next[idx].copy(purchased=clean)
+        next[idx]=next[idx].copy(purchased=clean,purchasedBooks=cleanBooks)
         return goal.copy(cycles=next).validated()
     }
+    /** Resolves purchased book titles and covers for a cycle, falling back to Shelf title lookup for legacy cycles. */
+    fun resolvePurchasedBooks(cycle:GoalCycle,books:List<LibraryBook>):List<GoalPurchasedBook> {
+        val byId=books.associateBy {it.id}
+        val byTitle=books
+            .sortedWith(compareBy<LibraryBook> {if(it.archived) 1 else 0}.thenBy {if(it.cover.isBlank()) 1 else 0})
+            .groupBy {ShelfFilters.key(it.title)}
+            .mapValues {(_,list)->list.first()}
+        fun enrich(pb:GoalPurchasedBook):GoalPurchasedBook {
+            val matched=pb.bookId.takeIf(String::isNotBlank)?.let(byId::get)
+                ?: ShelfFilters.key(pb.title).takeIf(String::isNotBlank)?.let(byTitle::get)
+            return if(matched!=null) {
+                GoalPurchasedBook(
+                    bookId=pb.bookId.ifBlank {matched.id},
+                    title=pb.title.ifBlank {matched.title},
+                    cover=matched.cover.ifBlank {pb.cover},
+                )
+            } else pb
+        }
+        if(cycle.purchasedBooks.isNotEmpty()) return cycle.purchasedBooks.map(::enrich)
+        return cycle.purchased.map {title->enrich(GoalPurchasedBook(title=title))}
+    }
 }
+

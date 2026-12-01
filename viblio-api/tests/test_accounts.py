@@ -327,3 +327,35 @@ def test_legacy_cover_hash_merges_with_media_ref_without_false_conflict(tmp_path
     assert not conflicts
     assert merged['library']['books'][0]['coverData']=='media:'+sha
     assert merged['library']['books'][0]['currentPage']==33 and merged['library']['books'][0]['rating']==4.5
+
+def test_sliding_session_renews_active_users_and_rejects_expired_tokens(api):
+    import psycopg
+    from datetime import datetime,timedelta,timezone
+    from app.accounts import digest
+    owner=admin(api)
+    a=invited(api,owner)
+    token_hash=digest(a['token'])
+    def fetch_exp():
+        with psycopg.connect(os.environ['DATABASE_URL']) as db:
+            return db.execute('SELECT expires_at FROM public.viblio_sessions WHERE token_hash=%s',(token_hash,)).fetchone()[0]
+    initial=fetch_exp()
+    now_utc=datetime.now(timezone.utc)
+    # 1) New session starts with ~90-day TTL
+    assert timedelta(days=89)<=(initial-now_utc)<=timedelta(days=91)
+    # 2) Immediate request within 24h does not rewrite expires_at
+    assert api.get('/v1/me',headers=headers(a)).status_code==200
+    assert fetch_exp()==initial
+    # 3) Active session older than 24h (e.g., 20 days left) is extended back to ~90 days
+    older=now_utc+timedelta(days=20)
+    with psycopg.connect(os.environ['DATABASE_URL']) as db:
+        db.execute('UPDATE public.viblio_sessions SET expires_at=%s WHERE token_hash=%s',(older,token_hash))
+    assert api.get('/v1/me',headers=headers(a)).status_code==200
+    renewed=fetch_exp()
+    assert timedelta(days=89)<=(renewed-datetime.now(timezone.utc))<=timedelta(days=91)
+    # 4) Expired session still returns 401 and is never renewed
+    expired=now_utc-timedelta(minutes=5)
+    with psycopg.connect(os.environ['DATABASE_URL']) as db:
+        db.execute('UPDATE public.viblio_sessions SET expires_at=%s WHERE token_hash=%s',(expired,token_hash))
+    assert api.get('/v1/me',headers=headers(a)).status_code==401
+    assert fetch_exp()==expired
+

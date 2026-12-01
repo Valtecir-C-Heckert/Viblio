@@ -47,4 +47,25 @@ class ClubFormattingTest {
         assertEquals("AL", ClubFormatting.monogram("alice", 2))
         assertEquals("?", ClubFormatting.monogram("   "))
     }
+
+    @Test
+    fun computesNextGoalRemainingPagesAndConciseLabels() {
+        val stages = listOf(100L, 200L, 300L)
+        assertEquals(38L, ClubFormatting.nextGoalRemainingPages(62L, 343L, stages))
+        assertEquals("Faltam 38 páginas", ClubFormatting.nextGoalLabel(62L, 343L, stages))
+        assertEquals("Faltam 100 páginas", ClubFormatting.nextGoalLabel(100L, 343L, stages))
+        assertEquals("Falta 1 página", ClubFormatting.nextGoalLabel(199L, 343L, stages))
+        // Past last stage falls back to book completion
+        assertEquals(33L, ClubFormatting.nextGoalRemainingPages(310L, 343L, stages))
+        assertEquals("Faltam 33 páginas", ClubFormatting.nextGoalLabel(310L, 343L, stages))
+        // Completed book
+        assertEquals("Leitura concluída ✓", ClubFormatting.nextGoalLabel(343L, 343L, stages))
+        // No stages defined
+        assertEquals("Faltam 213 páginas", ClubFormatting.nextGoalLabel(130L, 343L, emptyList()))
+        // Per-stage label
+        assertEquals("✓ chegou", ClubFormatting.stageProgressLabel(130L, 100L))
+        assertEquals("falta 1 pág", ClubFormatting.stageProgressLabel(199L, 200L))
+        assertEquals("faltam 70 págs", ClubFormatting.stageProgressLabel(130L, 200L))
+    }
 }
+

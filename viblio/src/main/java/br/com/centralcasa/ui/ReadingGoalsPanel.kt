@@ -292,7 +292,7 @@ class ReadingGoalsPanel(private val activity:Activity,private val ui:DisplayUi,p
     }
 
     /** Galeria centered editorial Purchase Cycle modal: cover-tinted top glow, stacked rewards, purchased book tracking, and cycle history. */
-    private fun openPurchaseGalleryModal(goalId:String){
+    private fun openPurchaseGalleryModal(goalId:String,initialCycleIndex:Int?=null){
         if(!valid())return
         val entry=store.entries().firstOrNull {it.id==goalId} ?: return
         val goal=entry.goal ?: return
@@ -306,236 +306,386 @@ class ReadingGoalsPanel(private val activity:Activity,private val ui:DisplayUi,p
         val unlocked=unlockedCycles>0
         val hairline=ui.galleryHairline(105)
         val mintGreen=Color.rgb(126,224,164)
+        var viewingIndex=(initialCycleIndex ?: goal.cycles.size).coerceIn(0,goal.cycles.size)
 
         showGalleryModal(
             heading=goal.name,
             trailingLabel="Editar",
             onTrailing={dlg->dlg.dismiss();edit(entry)},
         ){ body, dialog ->
-            // 1) Cycle ribbon + stack badge
-            val ribbon=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
-            body.addView(ribbon,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(14)})
-            ribbon.addView(
-                gText("CICLO ${goal.cycles.size+1} · ${goal.target}:${goal.reward}",10f,ui.muted,medium=true).apply {letterSpacing=0.10f},
-                LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=ui.dp(8)},
-            )
-            if(unlockedCycles>1){
-                ribbon.addView(
-                    gText("×$unlockedCycles acumulados",10.5f,mintGreen,medium=true).apply {
-                        setPadding(ui.dp(9),ui.dp(4),ui.dp(9),ui.dp(4))
-                        background=ui.pillShape(Color.argb(36,79,166,116),12,Color.argb(120,126,224,164))
-                    },
-                    LinearLayout.LayoutParams(-2,-2).apply {marginEnd=ui.dp(8)},
-                )
-            }
-            ribbon.addView(
-                gText("${minOf(progress.value,goal.target.toLong())}/${goal.target} lidos",11.5f,ui.accent,medium=true).apply {fontFeatureSettings="tnum"},
-                LinearLayout.LayoutParams(-2,-2),
-            )
+            val cycleHost=ui.column()
+            body.addView(cycleHost,LinearLayout.LayoutParams(-1,-2))
 
-            // 2) Mini-cover slots (left) + Editorial Reward Ticket (right)
-            val heroRow=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
-            body.addView(heroRow,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(14)})
+            fun renderCycle(){
+                cycleHost.removeAllViews()
+                val viewingPast=viewingIndex<goal.cycles.size
+                val pastCycle=if(viewingPast) goal.cycles[viewingIndex] else null
+                val cycleNumber=viewingIndex+1
 
-            val slotsCol=ui.column()
-            heroRow.addView(slotsCol,LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=ui.dp(12)})
-            val coversRow=ui.row().apply {gravity=Gravity.TOP}
-            slotsCol.addView(coversRow,LinearLayout.LayoutParams(-1,-2))
-            val slots=minOf(goal.target,3)
-            repeat(slots){ index ->
-                val credit=progress.credits.getOrNull(index)
-                val item=ui.column()
-                coversRow.addView(item,LinearLayout.LayoutParams(0,-2,1f).apply {if(index<slots-1) marginEnd=ui.dp(7)})
-                val frame=FrameLayout(activity).apply {
-                    tag="goal-purchase-book:${goal.id}:$index"
-                    contentDescription=credit?.let {"${it.title} · concluído"} ?: "Livro ${index+1} · a ler"
-                    background=if(credit!=null) ui.pillShape(ui.activeSurface,6,ui.tint(ui.accent,165)) else GradientDrawable().apply {
-                        setColor(Color.TRANSPARENT);cornerRadius=ui.dp(6).toFloat()
-                        setStroke(ui.dp(1).coerceAtLeast(1),ui.galleryHairline(160),ui.dp(3).toFloat(),ui.dp(3).toFloat())
+                // 1) Cycle Navigator Ribbon (‹  CICLO N · 3:1  ›) + status counter
+                val ribbon=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
+                cycleHost.addView(ribbon,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(14)})
+
+                val hasNav=goal.cycles.isNotEmpty()
+                if(hasNav){
+                    val canPrev=viewingIndex>0
+                    val prevBtn=gText("‹",17f,if(canPrev)ui.text else ui.muted,medium=true).apply {
+                        tag="goal-cycle-prev";gravity=Gravity.CENTER
+                        isEnabled=canPrev;isFocusable=canPrev;alpha=if(canPrev) 1f else 0.30f
+                        contentDescription="Ciclo anterior"
+                        background=ui.pillShape(if(canPrev)ui.activeSurface else Color.TRANSPARENT,14,ui.galleryHairline(130))
+                        setOnClickListener {if(viewingIndex>0){viewingIndex--;renderCycle()}}
                     }
-                    clipToOutline=true
+                    ribbon.addView(prevBtn,LinearLayout.LayoutParams(ui.dp(28),ui.dp(28)).apply {marginEnd=ui.dp(8)})
                 }
-                item.addView(frame,LinearLayout.LayoutParams(-1,ui.dp(78)))
-                val bmp=credit?.let {images.thumbnail(it.cover)}
-                if(bmp!=null){
-                    frame.addView(ImageView(activity).apply {scaleType=ImageView.ScaleType.CENTER_CROP;setImageBitmap(bmp)},FrameLayout.LayoutParams(-1,-1))
-                }else {
-                    frame.addView(
-                        gText(credit?.title?.take(1)?.uppercase() ?: "${index+1}",20f,if(credit!=null)ui.accent else ui.muted,serif=true).apply {gravity=Gravity.CENTER},
-                        FrameLayout.LayoutParams(-1,-1),
+
+                val titleCol=ui.column()
+                ribbon.addView(titleCol,LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=ui.dp(8)})
+                titleCol.addView(
+                    gText("CICLO $cycleNumber · ${goal.target}:${goal.reward}",10f,ui.text,medium=true).apply {
+                        letterSpacing=0.09f;fontFeatureSettings="tnum";maxLines=1
+                    },
+                    LinearLayout.LayoutParams(-1,-2),
+                )
+                titleCol.addView(
+                    gText(if(pastCycle!=null) ReadingDays.label(ReadingDays.at(pastCycle.at)) else "Ciclo atual",10f,ui.muted).apply {maxLines=1},
+                    LinearLayout.LayoutParams(-1,-2),
+                )
+
+                if(hasNav){
+                    val canNext=viewingIndex<goal.cycles.size
+                    val nextBtn=gText("›",17f,if(canNext)ui.text else ui.muted,medium=true).apply {
+                        tag="goal-cycle-next";gravity=Gravity.CENTER
+                        isEnabled=canNext;isFocusable=canNext;alpha=if(canNext) 1f else 0.30f
+                        contentDescription="Próximo ciclo"
+                        background=ui.pillShape(if(canNext)ui.activeSurface else Color.TRANSPARENT,14,ui.galleryHairline(130))
+                        setOnClickListener {if(viewingIndex<goal.cycles.size){viewingIndex++;renderCycle()}}
+                    }
+                    ribbon.addView(nextBtn,LinearLayout.LayoutParams(ui.dp(28),ui.dp(28)).apply {marginEnd=ui.dp(10)})
+                }
+
+                if(!viewingPast && unlockedCycles>1){
+                    ribbon.addView(
+                        gText("×$unlockedCycles",10.5f,mintGreen,medium=true).apply {
+                            setPadding(ui.dp(7),ui.dp(3),ui.dp(7),ui.dp(3))
+                            background=ui.pillShape(Color.argb(36,79,166,116),12,Color.argb(120,126,224,164))
+                        },
+                        LinearLayout.LayoutParams(-2,-2).apply {marginEnd=ui.dp(6)},
                     )
                 }
-                if(credit!=null){
-                    val checkBadge=ImageView(activity).apply {
-                        background=GradientDrawable().apply {shape=GradientDrawable.OVAL;setColor(ui.accent)}
-                        setImageDrawable(ui.symbol("check",ui.background,10))
-                        setPadding(ui.dp(3),ui.dp(3),ui.dp(3),ui.dp(3))
-                    }
-                    frame.addView(checkBadge,FrameLayout.LayoutParams(ui.dp(16),ui.dp(16),Gravity.BOTTOM or Gravity.END).apply {setMargins(0,0,ui.dp(4),ui.dp(4))})
-                    frame.isFocusable=true
-                    frame.setOnClickListener {
-                        tracked(AlertDialog.Builder(activity)
-                            .setTitle(credit.title)
-                            .setMessage(listOf(credit.author,"Concluído · ${ReadingDays.label(ReadingDays.at(credit.at))}").filter {it.isNotBlank()}.joinToString("\n"))
-                            .setNeutralButton("Retirar desta meta"){_,_->excludeFromPurchaseGoal(entry,goal,credit.bookId)}
-                            .setNegativeButton("Fechar",null).create())
-                    }
-                }
-                item.addView(
-                    gText(credit?.title ?: "A ler",9.5f,if(credit!=null)ui.text else ui.muted).apply {
-                        maxLines=2;ellipsize=TextUtils.TruncateAt.END;gravity=Gravity.CENTER_HORIZONTAL
-                    },
-                    LinearLayout.LayoutParams(-1,-2).apply {topMargin=ui.dp(5)},
+                ribbon.addView(
+                    gText(
+                        if(viewingPast) "Resgatado ✓" else "${minOf(progress.value,goal.target.toLong())}/${goal.target} lidos",
+                        11f,if(viewingPast) mintGreen else ui.accent,medium=true,
+                    ).apply {fontFeatureSettings="tnum"},
+                    LinearLayout.LayoutParams(-2,-2),
                 )
-            }
-            if(goal.target>slots){
-                slotsCol.addView(
-                    gText("+ ${goal.target-slots} no ciclo",10f,ui.muted),
-                    LinearLayout.LayoutParams(-1,-2).apply {topMargin=ui.dp(4)},
-                )
-            }
 
-            // Editorial Reward Ticket (supports stacked rewards!)
-            val displayCount=if(unlocked) stackedRewards else goal.reward
-            val ticketBg=if(unlocked) ui.pillShape(ui.activeSurface,16,ui.tint(ui.accent,180)) else ui.pillShape(ui.background,16,ui.galleryHairline(125))
-            val ticket=ui.column().apply {
-                tag="goal-purchase-reward:${goal.id}"
-                gravity=Gravity.CENTER
-                background=ticketBg
-                setPadding(ui.dp(8),ui.dp(10),ui.dp(8),ui.dp(10))
-                contentDescription="$displayCount ${if(displayCount==1)"livro" else "livros"} · ${if(unlocked)"compra liberada" else "compra bloqueada"}"
-            }
-            heroRow.addView(ticket,LinearLayout.LayoutParams(ui.dp(94),ui.dp(118)))
-            ticket.addView(
-                gText(if(unlockedCycles>1)"STACK" else "RECOMPENSA",8.5f,if(unlocked)ui.accent else ui.muted,medium=true).apply {
-                    letterSpacing=0.10f;gravity=Gravity.CENTER
-                },
-                LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(2)},
-            )
-            ticket.addView(
-                gText(displayCount.toString(),38f,if(unlocked)ui.accent else ui.muted,serif=true).apply {
-                    gravity=Gravity.CENTER;fontFeatureSettings="tnum"
-                },
-                LinearLayout.LayoutParams(-1,-2),
-            )
-            ticket.addView(
-                gText(if(displayCount==1)"livro" else "livros",10.5f,if(unlocked)ui.text else ui.muted).apply {gravity=Gravity.CENTER},
-                LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(6)},
-            )
-            val seal=ui.row().apply {gravity=Gravity.CENTER}
-            ticket.addView(seal,LinearLayout.LayoutParams(-2,-2))
-            seal.addView(ImageView(activity).apply {setImageDrawable(ui.symbol(if(unlocked)"check" else "lock",if(unlocked)mintGreen else ui.muted,11))},LinearLayout.LayoutParams(ui.dp(11),ui.dp(11)).apply {marginEnd=ui.dp(3)})
-            seal.addView(gText(if(unlocked && unlockedCycles>1)"×$unlockedCycles LIVRES" else if(unlocked)"LIBERADA" else "BLOQUEADA",8.5f,if(unlocked)mintGreen else ui.muted,medium=true),LinearLayout.LayoutParams(-2,-2))
+                // 2) Hero Row: 3 Mini-cover slots (left) + Reward Ticket OR Purchased Book Cover (right)
+                val heroRow=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
+                cycleHost.addView(heroRow,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(14)})
 
-            // 3) Status + surplus progress toward next stack
-            val statusStr=when {
-                unlocked && unlockedCycles>1 -> "$unlockedCycles ciclos acumulados ($stackedRewards ${if(stackedRewards==1)"livro" else "livros"} para comprar)"
-                unlocked -> "Compra liberada para ${if(goal.reward==1)"1 livro" else "${goal.reward} livros"}"
-                progress.remaining(goal)==1L -> "Falta 1 leitura para liberar"
-                else -> "Faltam ${progress.remaining(goal)} leituras para liberar"
-            }
-            body.addView(
-                gText(statusStr,12f,if(unlocked)mintGreen else ui.accent,medium=true).apply {tag="goal-purchase-status:${goal.id}"},
-                LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(if(unlocked && currentSurplus>0) 3 else 12)},
-            )
-            if(unlocked && currentSurplus>0){
-                body.addView(
-                    gText("+$currentSurplus/${goal.target} lidos para o próximo stack",11f,ui.muted).apply {fontFeatureSettings="tnum"},
-                    LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(12)},
-                )
-            }
-
-            // 4) Primary action when unlocked
-            if(unlocked){
-                val btn=gText("Registrar compra",13f,ui.background,medium=true).apply {
-                    tag="goal-purchase:${goal.id}"
-                    gravity=Gravity.CENTER;minHeight=ui.dp(44);isFocusable=true
-                    setPadding(ui.dp(16),ui.dp(11),ui.dp(16),ui.dp(11))
-                    background=ui.pillRipple(ui.accent,22,darkRipple=true)
-                    setOnClickListener {
-                        dialog.dismiss()
-                        openRedeemPurchaseGalleryModal(entry,goal)
+                val slotsCol=ui.column()
+                heroRow.addView(slotsCol,LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=ui.dp(12)})
+                val coversRow=ui.row().apply {gravity=Gravity.TOP}
+                slotsCol.addView(coversRow,LinearLayout.LayoutParams(-1,-2))
+                val displayedCredits=pastCycle?.books ?: progress.credits
+                val slotTarget=if(pastCycle!=null) maxOf(pastCycle.books.size,1) else goal.target
+                val slots=minOf(slotTarget,3)
+                repeat(slots){ index ->
+                    val credit=displayedCredits.getOrNull(index)
+                    val item=ui.column()
+                    coversRow.addView(item,LinearLayout.LayoutParams(0,-2,1f).apply {if(index<slots-1) marginEnd=ui.dp(7)})
+                    val frame=FrameLayout(activity).apply {
+                        tag="goal-purchase-book:${goal.id}:$index"
+                        contentDescription=credit?.let {"${it.title} · concluído"} ?: "Livro ${index+1} · a ler"
+                        background=if(credit!=null) ui.pillShape(ui.activeSurface,6,ui.tint(ui.accent,165)) else GradientDrawable().apply {
+                            setColor(Color.TRANSPARENT);cornerRadius=ui.dp(6).toFloat()
+                            setStroke(ui.dp(1).coerceAtLeast(1),ui.galleryHairline(160),ui.dp(3).toFloat(),ui.dp(3).toFloat())
+                        }
+                        clipToOutline=true
                     }
-                }
-                body.addView(btn,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(16)})
-            }
-
-            // 5) Current cycle credits list
-            body.addView(View(activity).apply {setBackgroundColor(hairline)},LinearLayout.LayoutParams(-1,1).apply {bottomMargin=ui.dp(12)})
-            val cycleBooks=progress.credits.take(goal.target)
-            body.addView(
-                gText("LEITURAS DO CICLO ATUAL",10f,ui.muted,medium=true).apply {letterSpacing=0.08f},
-                LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(8)},
-            )
-            if(cycleBooks.isEmpty()){
-                body.addView(gText("Nenhuma leitura contabilizada ainda",12f,ui.muted),LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(14)})
-            }else {
-                cycleBooks.forEach { credit ->
-                    val row=ui.row().apply {
-                        tag="goal-credit:${credit.bookId}";gravity=Gravity.CENTER_VERTICAL
-                        setPadding(0,ui.dp(6),0,ui.dp(6));isFocusable=true
-                        setOnClickListener {
-                            tracked(AlertDialog.Builder(activity)
-                                .setTitle(credit.title)
-                                .setMessage(listOf(credit.author,"Concluído · ${ReadingDays.label(ReadingDays.at(credit.at))}").filter {it.isNotBlank()}.joinToString("\n"))
-                                .setNeutralButton("Retirar desta meta"){_,_->excludeFromPurchaseGoal(entry,goal,credit.bookId)}
-                                .setNegativeButton("Fechar",null).create())
+                    item.addView(frame,LinearLayout.LayoutParams(-1,ui.dp(78)))
+                    val bmp=credit?.let {images.thumbnail(it.cover)}
+                    if(bmp!=null){
+                        frame.addView(ImageView(activity).apply {scaleType=ImageView.ScaleType.CENTER_CROP;setImageBitmap(bmp)},FrameLayout.LayoutParams(-1,-1))
+                    }else {
+                        frame.addView(
+                            gText(credit?.title?.take(1)?.uppercase() ?: "${index+1}",20f,if(credit!=null)ui.accent else ui.muted,serif=true).apply {gravity=Gravity.CENTER},
+                            FrameLayout.LayoutParams(-1,-1),
+                        )
+                    }
+                    if(credit!=null){
+                        val checkBadge=ImageView(activity).apply {
+                            background=GradientDrawable().apply {shape=GradientDrawable.OVAL;setColor(ui.accent)}
+                            setImageDrawable(ui.symbol("check",ui.background,10))
+                            setPadding(ui.dp(3),ui.dp(3),ui.dp(3),ui.dp(3))
+                        }
+                        frame.addView(checkBadge,FrameLayout.LayoutParams(ui.dp(16),ui.dp(16),Gravity.BOTTOM or Gravity.END).apply {setMargins(0,0,ui.dp(4),ui.dp(4))})
+                        if(!viewingPast){
+                            frame.isFocusable=true
+                            frame.setOnClickListener {
+                                tracked(AlertDialog.Builder(activity)
+                                    .setTitle(credit.title)
+                                    .setMessage(listOf(credit.author,"Concluído · ${ReadingDays.label(ReadingDays.at(credit.at))}").filter {it.isNotBlank()}.joinToString("\n"))
+                                    .setNeutralButton("Retirar desta meta"){_,_->excludeFromPurchaseGoal(entry,goal,credit.bookId)}
+                                    .setNegativeButton("Fechar",null).create())
+                            }
                         }
                     }
-                    body.addView(row,LinearLayout.LayoutParams(-1,-2))
-                    val img=ImageView(activity).apply {
-                        scaleType=ImageView.ScaleType.CENTER_CROP
-                        background=ui.pillShape(ui.activeSurface,4);clipToOutline=true
-                        setImageDrawable(br.com.viblio.ui.ViblioBookMarkDrawable(ui.accent,Color.WHITE,scale=0.52f,backgroundColor=ui.activeSurface))
-                        images.thumbnail(credit.cover)?.let(::setImageBitmap)
-                    }
-                    row.addView(img,LinearLayout.LayoutParams(ui.dp(30),ui.dp(44)).apply {marginEnd=ui.dp(10)})
-                    val col=ui.column();row.addView(col,LinearLayout.LayoutParams(0,-2,1f))
-                    col.addView(gText(credit.title,13f,ui.text,medium=true).apply {maxLines=1;ellipsize=TextUtils.TruncateAt.END},LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(2)})
-                    col.addView(gText("Concluído · ${ReadingDays.label(ReadingDays.at(credit.at))}",10.5f,ui.muted),LinearLayout.LayoutParams(-1,-2))
+                    item.addView(
+                        gText(credit?.title ?: "A ler",9.5f,if(credit!=null)ui.text else ui.muted).apply {
+                            maxLines=2;ellipsize=TextUtils.TruncateAt.END;gravity=Gravity.CENTER_HORIZONTAL
+                        },
+                        LinearLayout.LayoutParams(-1,-2).apply {topMargin=ui.dp(5)},
+                    )
                 }
-                body.addView(View(activity),LinearLayout.LayoutParams(1,ui.dp(10)))
-            }
+                if(slotTarget>slots){
+                    slotsCol.addView(
+                        gText("+ ${slotTarget-slots} no ciclo",10f,ui.muted),
+                        LinearLayout.LayoutParams(-1,-2).apply {topMargin=ui.dp(4)},
+                    )
+                }
 
-            // 6) History of redeemed cycles (showing WHICH book was purchased!)
-            body.addView(View(activity).apply {setBackgroundColor(hairline)},LinearLayout.LayoutParams(-1,1).apply {bottomMargin=ui.dp(12)})
-            body.addView(
-                gText("HISTÓRICO DE CICLOS",10f,ui.muted,medium=true).apply {letterSpacing=0.08f},
-                LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(8)},
-            )
-            if(goal.cycles.isEmpty()){
-                body.addView(gText("Nenhuma compra registrada ainda",12f,ui.muted),LinearLayout.LayoutParams(-1,-2))
-            }else {
-                goal.cycles.asReversed().forEachIndexed { idx, cycle ->
-                    val cycleNumber=goal.cycles.size-idx
-                    val boughtTitle=cycle.purchased.joinToString(", ")
-                    val row=ui.row().apply {
-                        gravity=Gravity.CENTER_VERTICAL
-                        setPadding(0,ui.dp(9),0,ui.dp(9));isFocusable=true
+                // Right Slot: Reward Ticket (current cycle) OR Purchased Book Cover (completed cycle)
+                if(pastCycle!=null){
+                    val resolvedPurchased=ReadingGoals.resolvePurchasedBooks(pastCycle,books)
+                    val primaryPurchased=resolvedPurchased.firstOrNull()
+                    val rightCol=ui.column().apply {
+                        tag="goal-cycle-purchased:${pastCycle.id}"
+                        gravity=Gravity.CENTER_HORIZONTAL;isFocusable=true
                         setOnClickListener {
                             dialog.dismiss()
-                            openCycleDetailGalleryModal(entry,goal,cycle,cycleNumber)
+                            openEditCyclePurchasedDialog(entry,goal,pastCycle,reopenGalleryCycle=cycleNumber)
                         }
                     }
-                    body.addView(row,LinearLayout.LayoutParams(-1,-2))
-                    val col=ui.column();row.addView(col,LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=ui.dp(8)})
-                    val primaryText=if(boughtTitle.isNotBlank()) boughtTitle else if(cycle.reward==1)"1 livro comprado" else "${cycle.reward} livros comprados"
-                    col.addView(
-                        gText(primaryText,13.5f,if(boughtTitle.isNotBlank()) ui.text else ui.muted,serif=boughtTitle.isNotBlank()).apply {
+                    heroRow.addView(rightCol,LinearLayout.LayoutParams(ui.dp(92),-2))
+                    val pFrame=FrameLayout(activity).apply {
+                        background=if(primaryPurchased!=null) ui.pillShape(ui.activeSurface,8,Color.argb(170,126,224,164))
+                        else GradientDrawable().apply {
+                            setColor(Color.TRANSPARENT);cornerRadius=ui.dp(8).toFloat()
+                            setStroke(ui.dp(1).coerceAtLeast(1),ui.galleryHairline(165),ui.dp(3).toFloat(),ui.dp(3).toFloat())
+                        }
+                        clipToOutline=true
+                    }
+                    rightCol.addView(pFrame,LinearLayout.LayoutParams(ui.dp(74),ui.dp(100)))
+                    if(primaryPurchased!=null){
+                        val pBmp=primaryPurchased.cover.takeIf(String::isNotBlank)?.let(images::thumbnail)
+                        if(pBmp!=null){
+                            pFrame.addView(ImageView(activity).apply {scaleType=ImageView.ScaleType.CENTER_CROP;setImageBitmap(pBmp)},FrameLayout.LayoutParams(-1,-1))
+                        }else {
+                            pFrame.addView(
+                                gText(primaryPurchased.title.take(1).uppercase(),24f,mintGreen,serif=true).apply {gravity=Gravity.CENTER},
+                                FrameLayout.LayoutParams(-1,-1),
+                            )
+                        }
+                        val badgeLabel=if(resolvedPurchased.size>1)"COMPRADOS (${resolvedPurchased.size})" else "COMPRADO"
+                        val tagPill=gText(badgeLabel,7.5f,mintGreen,medium=true).apply {
+                            gravity=Gravity.CENTER;letterSpacing=0.06f
+                            setPadding(ui.dp(4),ui.dp(2),ui.dp(4),ui.dp(2))
+                            background=ui.pillShape(Color.argb(215,12,16,20),4)
+                        }
+                        pFrame.addView(tagPill,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {topMargin=ui.dp(4)})
+                    }else {
+                        pFrame.addView(
+                            gText("+ Escolher",10.5f,ui.accent,medium=true).apply {gravity=Gravity.CENTER},
+                            FrameLayout.LayoutParams(-1,-1),
+                        )
+                    }
+                    rightCol.addView(
+                        gText(primaryPurchased?.title ?: "Informar livro",9.5f,if(primaryPurchased!=null)ui.text else ui.muted,medium=primaryPurchased!=null).apply {
+                            maxLines=2;ellipsize=TextUtils.TruncateAt.END;gravity=Gravity.CENTER_HORIZONTAL
+                        },
+                        LinearLayout.LayoutParams(-1,-2).apply {topMargin=ui.dp(5)},
+                    )
+
+                    // Status + quick edit line for past cycle
+                    val boughtNames=resolvedPurchased.joinToString(", "){it.title}
+                    val pStatusRow=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
+                    cycleHost.addView(pStatusRow,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(12)})
+                    pStatusRow.addView(
+                        gText(if(boughtNames.isNotBlank()) "Comprado · $boughtNames" else "Livro comprado não informado",11.5f,if(boughtNames.isNotBlank()) mintGreen else ui.muted,medium=boughtNames.isNotBlank()).apply {
                             maxLines=1;ellipsize=TextUtils.TruncateAt.END
+                        },
+                        LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=ui.dp(8)},
+                    )
+                    pStatusRow.addView(
+                        gText(if(boughtNames.isNotBlank()) "Trocar" else "Escolher",11.5f,ui.accent,medium=true).apply {
+                            isFocusable=true;setPadding(ui.dp(6),ui.dp(4),0,ui.dp(4))
+                            setOnClickListener {
+                                dialog.dismiss()
+                                openEditCyclePurchasedDialog(entry,goal,pastCycle,reopenGalleryCycle=cycleNumber)
+                            }
+                        },
+                        LinearLayout.LayoutParams(-2,-2),
+                    )
+                }else {
+                    val displayCount=if(unlocked) stackedRewards else goal.reward
+                    val ticketBg=if(unlocked) ui.pillShape(ui.activeSurface,16,ui.tint(ui.accent,180)) else ui.pillShape(ui.background,16,ui.galleryHairline(125))
+                    val ticket=ui.column().apply {
+                        tag="goal-purchase-reward:${goal.id}"
+                        gravity=Gravity.CENTER
+                        background=ticketBg
+                        setPadding(ui.dp(8),ui.dp(10),ui.dp(8),ui.dp(10))
+                        contentDescription="$displayCount ${if(displayCount==1)"livro" else "livros"} · ${if(unlocked)"compra liberada" else "compra bloqueada"}"
+                    }
+                    heroRow.addView(ticket,LinearLayout.LayoutParams(ui.dp(94),ui.dp(118)))
+                    ticket.addView(
+                        gText(if(unlockedCycles>1)"STACK" else "RECOMPENSA",8.5f,if(unlocked)ui.accent else ui.muted,medium=true).apply {
+                            letterSpacing=0.10f;gravity=Gravity.CENTER
                         },
                         LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(2)},
                     )
-                    col.addView(
-                        gText("Ciclo $cycleNumber · ${ReadingDays.label(ReadingDays.at(cycle.at))}",10.5f,ui.muted),
+                    ticket.addView(
+                        gText(displayCount.toString(),38f,if(unlocked)ui.accent else ui.muted,serif=true).apply {
+                            gravity=Gravity.CENTER;fontFeatureSettings="tnum"
+                        },
                         LinearLayout.LayoutParams(-1,-2),
                     )
-                    row.addView(gText("›",17f,ui.accent),LinearLayout.LayoutParams(-2,-2))
-                    if(idx<goal.cycles.lastIndex){
-                        body.addView(View(activity).apply {setBackgroundColor(hairline)},LinearLayout.LayoutParams(-1,1))
+                    ticket.addView(
+                        gText(if(displayCount==1)"livro" else "livros",10.5f,if(unlocked)ui.text else ui.muted).apply {gravity=Gravity.CENTER},
+                        LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(6)},
+                    )
+                    val seal=ui.row().apply {gravity=Gravity.CENTER}
+                    ticket.addView(seal,LinearLayout.LayoutParams(-2,-2))
+                    seal.addView(ImageView(activity).apply {setImageDrawable(ui.symbol(if(unlocked)"check" else "lock",if(unlocked)mintGreen else ui.muted,11))},LinearLayout.LayoutParams(ui.dp(11),ui.dp(11)).apply {marginEnd=ui.dp(3)})
+                    seal.addView(gText(if(unlocked && unlockedCycles>1)"×$unlockedCycles LIVRES" else if(unlocked)"LIBERADA" else "BLOQUEADA",8.5f,if(unlocked)mintGreen else ui.muted,medium=true),LinearLayout.LayoutParams(-2,-2))
+
+                    // 3) Status + surplus progress toward next stack
+                    val statusStr=when {
+                        unlocked && unlockedCycles>1 -> "$unlockedCycles ciclos acumulados ($stackedRewards ${if(stackedRewards==1)"livro" else "livros"} para comprar)"
+                        unlocked -> "Compra liberada para ${if(goal.reward==1)"1 livro" else "${goal.reward} livros"}"
+                        progress.remaining(goal)==1L -> "Falta 1 leitura para liberar"
+                        else -> "Faltam ${progress.remaining(goal)} leituras para liberar"
+                    }
+                    cycleHost.addView(
+                        gText(statusStr,12f,if(unlocked)mintGreen else ui.accent,medium=true).apply {tag="goal-purchase-status:${goal.id}"},
+                        LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(if(unlocked && currentSurplus>0) 3 else 12)},
+                    )
+                    if(unlocked && currentSurplus>0){
+                        cycleHost.addView(
+                            gText("+$currentSurplus/${goal.target} lidos para o próximo stack",11f,ui.muted).apply {fontFeatureSettings="tnum"},
+                            LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(12)},
+                        )
+                    }
+
+                    // 4) Primary action when unlocked
+                    if(unlocked){
+                        val btn=gText("Registrar compra",13f,ui.background,medium=true).apply {
+                            tag="goal-purchase:${goal.id}"
+                            gravity=Gravity.CENTER;minHeight=ui.dp(44);isFocusable=true
+                            setPadding(ui.dp(16),ui.dp(11),ui.dp(16),ui.dp(11))
+                            background=ui.pillRipple(ui.accent,22,darkRipple=true)
+                            setOnClickListener {
+                                dialog.dismiss()
+                                openRedeemPurchaseGalleryModal(entry,goal)
+                            }
+                        }
+                        cycleHost.addView(btn,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(16)})
+                    }
+                }
+
+                // 5) Credits list for the currently viewed cycle
+                cycleHost.addView(View(activity).apply {setBackgroundColor(hairline)},LinearLayout.LayoutParams(-1,1).apply {bottomMargin=ui.dp(12)})
+                val cycleBooks=pastCycle?.books ?: progress.credits.take(goal.target)
+                cycleHost.addView(
+                    gText(if(pastCycle!=null) "LIDOS NESTE CICLO" else "LEITURAS DO CICLO ATUAL",10f,ui.muted,medium=true).apply {letterSpacing=0.08f},
+                    LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(8)},
+                )
+                if(cycleBooks.isEmpty()){
+                    cycleHost.addView(gText("Nenhuma leitura contabilizada ainda",12f,ui.muted),LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(14)})
+                }else {
+                    cycleBooks.forEach { credit ->
+                        val row=ui.row().apply {
+                            tag="goal-credit:${credit.bookId}";gravity=Gravity.CENTER_VERTICAL
+                            setPadding(0,ui.dp(6),0,ui.dp(6))
+                            if(!viewingPast){
+                                isFocusable=true
+                                setOnClickListener {
+                                    tracked(AlertDialog.Builder(activity)
+                                        .setTitle(credit.title)
+                                        .setMessage(listOf(credit.author,"Concluído · ${ReadingDays.label(ReadingDays.at(credit.at))}").filter {it.isNotBlank()}.joinToString("\n"))
+                                        .setNeutralButton("Retirar desta meta"){_,_->excludeFromPurchaseGoal(entry,goal,credit.bookId)}
+                                        .setNegativeButton("Fechar",null).create())
+                                }
+                            }
+                        }
+                        cycleHost.addView(row,LinearLayout.LayoutParams(-1,-2))
+                        val img=ImageView(activity).apply {
+                            scaleType=ImageView.ScaleType.CENTER_CROP
+                            background=ui.pillShape(ui.activeSurface,4);clipToOutline=true
+                            setImageDrawable(br.com.viblio.ui.ViblioBookMarkDrawable(ui.accent,Color.WHITE,scale=0.52f,backgroundColor=ui.activeSurface))
+                            images.thumbnail(credit.cover)?.let(::setImageBitmap)
+                        }
+                        row.addView(img,LinearLayout.LayoutParams(ui.dp(30),ui.dp(44)).apply {marginEnd=ui.dp(10)})
+                        val col=ui.column();row.addView(col,LinearLayout.LayoutParams(0,-2,1f))
+                        col.addView(gText(credit.title,13f,ui.text,medium=true).apply {maxLines=1;ellipsize=TextUtils.TruncateAt.END},LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(2)})
+                        col.addView(gText("Concluído · ${ReadingDays.label(ReadingDays.at(credit.at))}",10.5f,ui.muted),LinearLayout.LayoutParams(-1,-2))
+                    }
+                    cycleHost.addView(View(activity),LinearLayout.LayoutParams(1,ui.dp(10)))
+                }
+
+                // 6) History of redeemed cycles (with mini-cover of the purchased book; tapping jumps straight to that cycle)
+                cycleHost.addView(View(activity).apply {setBackgroundColor(hairline)},LinearLayout.LayoutParams(-1,1).apply {bottomMargin=ui.dp(12)})
+                cycleHost.addView(
+                    gText("HISTÓRICO DE CICLOS",10f,ui.muted,medium=true).apply {letterSpacing=0.08f},
+                    LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(8)},
+                )
+                if(goal.cycles.isEmpty()){
+                    cycleHost.addView(gText("Nenhuma compra registrada ainda",12f,ui.muted),LinearLayout.LayoutParams(-1,-2))
+                }else {
+                    goal.cycles.asReversed().forEachIndexed { idx, cycle ->
+                        val cIdx=goal.cycles.lastIndex-idx
+                        val cNum=cIdx+1
+                        val isSelected=viewingIndex==cIdx
+                        val resolved=ReadingGoals.resolvePurchasedBooks(cycle,books)
+                        val primary=resolved.firstOrNull()
+                        val boughtTitle=resolved.joinToString(", "){it.title}
+                        val row=ui.row().apply {
+                            gravity=Gravity.CENTER_VERTICAL
+                            setPadding(ui.dp(6),ui.dp(8),ui.dp(6),ui.dp(8));isFocusable=true
+                            if(isSelected) background=ui.pillShape(ui.tint(ui.accent,28),10)
+                            setOnClickListener {
+                                viewingIndex=cIdx
+                                renderCycle()
+                            }
+                        }
+                        cycleHost.addView(row,LinearLayout.LayoutParams(-1,-2))
+                        val miniCov=FrameLayout(activity).apply {
+                            background=ui.pillShape(ui.activeSurface,4,ui.galleryHairline(130))
+                            clipToOutline=true
+                        }
+                        row.addView(miniCov,LinearLayout.LayoutParams(ui.dp(24),ui.dp(36)).apply {marginEnd=ui.dp(10)})
+                        val miniBmp=primary?.cover?.takeIf(String::isNotBlank)?.let(images::thumbnail)
+                        if(miniBmp!=null){
+                            miniCov.addView(ImageView(activity).apply {scaleType=ImageView.ScaleType.CENTER_CROP;setImageBitmap(miniBmp)},FrameLayout.LayoutParams(-1,-1))
+                        }else {
+                            miniCov.addView(
+                                gText(primary?.title?.take(1)?.uppercase() ?: "★",11f,if(primary!=null) mintGreen else ui.muted,serif=true).apply {gravity=Gravity.CENTER},
+                                FrameLayout.LayoutParams(-1,-1),
+                            )
+                        }
+                        val col=ui.column();row.addView(col,LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=ui.dp(8)})
+                        val primaryText=if(boughtTitle.isNotBlank()) boughtTitle else if(cycle.reward==1)"1 livro comprado" else "${cycle.reward} livros comprados"
+                        col.addView(
+                            gText(primaryText,13.5f,if(boughtTitle.isNotBlank()) ui.text else ui.muted,serif=boughtTitle.isNotBlank()).apply {
+                                maxLines=1;ellipsize=TextUtils.TruncateAt.END
+                            },
+                            LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(2)},
+                        )
+                        col.addView(
+                            gText("Ciclo $cNum · ${ReadingDays.label(ReadingDays.at(cycle.at))}",10.5f,ui.muted),
+                            LinearLayout.LayoutParams(-1,-2),
+                        )
+                        row.addView(gText(if(isSelected)"●" else "›",if(isSelected)11f else 17f,if(isSelected) mintGreen else ui.accent),LinearLayout.LayoutParams(-2,-2))
+                        if(idx<goal.cycles.lastIndex){
+                            cycleHost.addView(View(activity).apply {setBackgroundColor(hairline)},LinearLayout.LayoutParams(-1,1))
+                        }
                     }
                 }
             }
+
+            renderCycle()
         }
     }
 
@@ -641,11 +791,11 @@ class ReadingGoalsPanel(private val activity:Activity,private val ui:DisplayUi,p
         if(!valid())return
         val entry=store.entries().firstOrNull {it.id==entryId && it.goal?.metric==GoalMetric.PURCHASE} ?: return
         val goal=entry.goal ?: return
-        openRedeemPurchaseGalleryModal(entry,goal,"")
+        openRedeemPurchaseGalleryModal(entry,goal,null)
     }
 
     /** Re-opens the purchase redeem or cycle-edit sheet with a book picked from the real visual Shelf. */
-    fun openPurchaseRedeemWithBook(entryId:String,prefilledTitle:String="",cycleId:String?=null){
+    fun openPurchaseRedeemWithBook(entryId:String,pickedBook:LibraryBook?=null,cycleId:String?=null){
         if(!valid())return
         val entry=store.entries().firstOrNull {it.id==entryId && it.goal?.metric==GoalMetric.PURCHASE} ?: return
         val goal=entry.goal ?: return
@@ -657,15 +807,30 @@ class ReadingGoalsPanel(private val activity:Activity,private val ui:DisplayUi,p
                 goal=goal,
                 cycle=cycle,
                 reopenGalleryCycle=if(isGalleryMode()) cycleIdx+1 else null,
-                prefilledTitle=prefilledTitle.ifBlank {null},
+                pickedBook=pickedBook,
             )
             return
         }
-        openRedeemPurchaseGalleryModal(entry,goal,prefilledTitle)
+        openRedeemPurchaseGalleryModal(entry,goal,pickedBook)
+    }
+
+    private fun resolvePurchasedForSave(typed:String,pickedBook:LibraryBook?):Pair<List<String>,List<GoalPurchasedBook>> {
+        if(typed.isEmpty()) return emptyList<String>() to emptyList()
+        val typedKey=ShelfFilters.key(typed)
+        val matched=if(pickedBook!=null && ShelfFilters.key(pickedBook.title)==typedKey) {
+            pickedBook
+        } else if(typedKey.isNotBlank()) {
+            repo.books(true)
+                .filter {ShelfFilters.key(it.title)==typedKey}
+                .sortedWith(compareBy<LibraryBook> {if(it.archived) 1 else 0}.thenBy {if(it.cover.isBlank()) 1 else 0})
+                .firstOrNull()
+        } else null
+        val pb=if(matched!=null) GoalPurchasedBook(matched.id,typed,matched.cover) else GoalPurchasedBook(title=typed)
+        return listOf(typed) to listOf(pb)
     }
 
     /** Clean bottom sheet to record which book was bought with the unlocked purchase reward. */
-    private fun openRedeemPurchaseGalleryModal(entry:ReadingGoalStore.Entry,goal:ReadingGoal,prefilledTitle:String=""){
+    private fun openRedeemPurchaseGalleryModal(entry:ReadingGoalStore.Entry,goal:ReadingGoal,pickedBook:LibraryBook?=null){
         if(!valid())return
         val gallery=isGalleryMode()
         val wishlistHandler=onRedeemPurchaseWithWishlist
@@ -673,7 +838,7 @@ class ReadingGoalsPanel(private val activity:Activity,private val ui:DisplayUi,p
         val metaLabel=if(goal.reward==1)"1 livro liberado" else "${goal.reward} livros liberados"
         showCleanBottomSheet(heading="Registrar compra",meta=metaLabel){ body, dialog ->
             body.addView(gText("Título",11f,ui.muted),LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(4)})
-            val titleInput=buildUnderlinedInput("Ex.: Duna",prefilledTitle)
+            val titleInput=buildUnderlinedInput("Ex.: Duna",pickedBook?.title.orEmpty())
             body.addView(titleInput,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(14)})
 
             addFlatPickerRow(body,"Escolher da Estante",bottomMarginDp=if(wishlistHandler!=null) 8 else 16){
@@ -722,54 +887,18 @@ class ReadingGoalsPanel(private val activity:Activity,private val ui:DisplayUi,p
                     background=if(gallery) ui.pillRipple(ui.accent,10,darkRipple=true) else ui.outlined(ui.accent,ui.accent,0)
                     setOnClickListener {
                         val typed=titleInput.text.toString().trim()
-                        val bought=if(typed.isNotEmpty()) listOf(typed) else emptyList()
+                        val (bought,boughtBooks)=resolvePurchasedForSave(typed,pickedBook)
+                        val redeemedIndex=goal.cycles.size
                         mutate {
                             val fresh=ReadingGoals.progress(goal,repo.books(true),repo.sessions(),System.currentTimeMillis())
-                            store.save(ReadingGoals.purchase(goal,fresh,System.currentTimeMillis(),bought),entry.raw)
+                            store.save(ReadingGoals.purchase(goal,fresh,System.currentTimeMillis(),bought,boughtBooks),entry.raw)
                         }
                         dialog.dismiss()
-                        if(gallery) openPurchaseGalleryModal(entry.id)
+                        if(gallery) openPurchaseGalleryModal(entry.id,initialCycleIndex=redeemedIndex)
                     }
                 },
                 LinearLayout.LayoutParams(-2,-2),
             )
-        }
-    }
-
-    /** Centered Galeria modal inspecting a completed cycle's read books + purchased book (editable). */
-    private fun openCycleDetailGalleryModal(entry:ReadingGoalStore.Entry,goal:ReadingGoal,cycle:GoalCycle,cycleNumber:Int){
-        if(!valid())return
-        val hairline=ui.galleryHairline(105)
-        showGalleryModal(
-            heading="Ciclo $cycleNumber",
-            trailingLabel=if(cycle.purchased.isEmpty())"Informar livro" else "Editar livro",
-            onTrailing={dlg->dlg.dismiss();openEditCyclePurchasedDialog(entry,goal,cycle,reopenGalleryCycle=cycleNumber)},
-        ){ body, _ ->
-            body.addView(gText(ReadingDays.label(ReadingDays.at(cycle.at)),11.5f,ui.muted),LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(12)})
-
-            body.addView(gText("LIVRO COMPRADO",10f,ui.muted,medium=true).apply {letterSpacing=0.08f},LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(4)})
-            val bought=cycle.purchased.joinToString(", ")
-            body.addView(
-                gText(if(bought.isNotBlank()) bought else "Não informado",17f,if(bought.isNotBlank()) ui.accent else ui.muted,serif=bought.isNotBlank()),
-                LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(14)},
-            )
-
-            body.addView(View(activity).apply {setBackgroundColor(hairline)},LinearLayout.LayoutParams(-1,1).apply {bottomMargin=ui.dp(12)})
-            body.addView(gText("LIDOS PARA LIBERAR",10f,ui.muted,medium=true).apply {letterSpacing=0.08f},LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(8)})
-            cycle.books.forEach { credit ->
-                val row=ui.row().apply {gravity=Gravity.CENTER_VERTICAL;setPadding(0,ui.dp(6),0,ui.dp(6))}
-                body.addView(row,LinearLayout.LayoutParams(-1,-2))
-                val img=ImageView(activity).apply {
-                    scaleType=ImageView.ScaleType.CENTER_CROP
-                    background=ui.pillShape(ui.activeSurface,4);clipToOutline=true
-                    setImageDrawable(br.com.viblio.ui.ViblioBookMarkDrawable(ui.accent,Color.WHITE,scale=0.52f,backgroundColor=ui.activeSurface))
-                    images.thumbnail(credit.cover)?.let(::setImageBitmap)
-                }
-                row.addView(img,LinearLayout.LayoutParams(ui.dp(30),ui.dp(44)).apply {marginEnd=ui.dp(10)})
-                val col=ui.column();row.addView(col,LinearLayout.LayoutParams(0,-2,1f))
-                col.addView(gText(credit.title,13f,ui.text,medium=true).apply {maxLines=1;ellipsize=TextUtils.TruncateAt.END},LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(2)})
-                col.addView(gText(ReadingDays.label(ReadingDays.at(credit.at)),10.5f,ui.muted),LinearLayout.LayoutParams(-1,-2))
-            }
         }
     }
 
@@ -778,13 +907,13 @@ class ReadingGoalsPanel(private val activity:Activity,private val ui:DisplayUi,p
         goal:ReadingGoal,
         cycle:GoalCycle,
         reopenGalleryCycle:Int?=null,
-        prefilledTitle:String?=null,
+        pickedBook:LibraryBook?=null,
     ){
         if(!valid())return
         val gallery=isGalleryMode()
         val shelfPicker=onPickBookFromShelfForPurchase
         val cycleNumber=reopenGalleryCycle ?: (goal.cycles.indexOfFirst {it.id==cycle.id}+1).coerceAtLeast(1)
-        val initialText=prefilledTitle ?: cycle.purchased.joinToString(", ")
+        val initialText=pickedBook?.title ?: cycle.purchased.joinToString(", ")
         showCleanBottomSheet(heading="Livro comprado",meta="Ciclo $cycleNumber"){ body, dialog ->
             body.addView(gText("Título",11f,ui.muted),LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(4)})
             val input=buildUnderlinedInput("Título do livro comprado",initialText)
@@ -810,7 +939,7 @@ class ReadingGoalsPanel(private val activity:Activity,private val ui:DisplayUi,p
                     setPadding(ui.dp(14),ui.dp(8),ui.dp(14),ui.dp(8))
                     setOnClickListener {
                         dialog.dismiss()
-                        if(reopenGalleryCycle!=null) openPurchaseGalleryModal(entry.id)
+                        if(reopenGalleryCycle!=null) openPurchaseGalleryModal(entry.id,initialCycleIndex=reopenGalleryCycle-1)
                     }
                 },
                 LinearLayout.LayoutParams(-2,-2).apply {marginEnd=ui.dp(8)},
@@ -825,10 +954,10 @@ class ReadingGoalsPanel(private val activity:Activity,private val ui:DisplayUi,p
                     background=if(gallery) ui.pillRipple(ui.accent,10,darkRipple=true) else ui.outlined(ui.accent,ui.accent,0)
                     setOnClickListener {
                         val raw=input.text.toString().trim()
-                        val list=if(raw.isEmpty()) emptyList() else listOf(raw)
-                        mutate {store.save(ReadingGoals.updateCyclePurchased(goal,cycle.id,list),entry.raw)}
+                        val (list,booksList)=resolvePurchasedForSave(raw,pickedBook)
+                        mutate {store.save(ReadingGoals.updateCyclePurchased(goal,cycle.id,list,booksList),entry.raw)}
                         dialog.dismiss()
-                        if(reopenGalleryCycle!=null) openPurchaseGalleryModal(entry.id)
+                        if(reopenGalleryCycle!=null) openPurchaseGalleryModal(entry.id,initialCycleIndex=reopenGalleryCycle-1)
                     }
                 },
                 LinearLayout.LayoutParams(-2,-2),
@@ -901,9 +1030,9 @@ class ReadingGoalsPanel(private val activity:Activity,private val ui:DisplayUi,p
             tracked(builder.create())
         }
     }
-    private fun confirmPurchase(entry:ReadingGoalStore.Entry,prefilledTitle:String=""){
+    private fun confirmPurchase(entry:ReadingGoalStore.Entry,pickedBook:LibraryBook?=null){
         val goal=entry.goal ?: return
-        openRedeemPurchaseGalleryModal(entry,goal,prefilledTitle)
+        openRedeemPurchaseGalleryModal(entry,goal,pickedBook)
     }
     private fun remove(entry:ReadingGoalStore.Entry){tracked(AlertDialog.Builder(activity).setTitle("Remover meta?").setPositiveButton("Remover"){_,_->mutate {store.remove(entry)}}.setNegativeButton("Cancelar",null).create())}
     private fun edit(entry:ReadingGoalStore.Entry?,defaultMetric:GoalMetric?=null){
