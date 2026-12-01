@@ -29,10 +29,11 @@ data class ShelfFilters(
     val query: String = "", val status: ShelfStatus = ShelfStatus.ALL,
     val genre: String? = null, val author: String? = null,
     val covers: ShelfCovers = ShelfCovers.ALL, val sort: ShelfSort = ShelfSort.TITLE,
-    val saga: String? = null, val order: List<ShelfOrder> = emptyList(), val subgenre: String? = null, val ratings: ShelfRatings = ShelfRatings.ALL, val minimumRating: Double? = null, val collectionCompletion:CollectionCompletion = CollectionCompletion.ALL
+    val saga: String? = null, val order: List<ShelfOrder> = emptyList(), val subgenre: String? = null, val ratings: ShelfRatings = ShelfRatings.ALL, val minimumRating: Double? = null, val collectionCompletion:CollectionCompletion = CollectionCompletion.ALL,
+    val bookFormat: String? = null,
 ) {
     init { validateRating(minimumRating) }
-    val activeCount get() = listOf(status != ShelfStatus.ALL, genre != null, subgenre != null, saga != null, author != null, covers != ShelfCovers.ALL, ratings != ShelfRatings.ALL || minimumRating != null, collectionCompletion != CollectionCompletion.ALL).count { it }
+    val activeCount get() = listOf(status != ShelfStatus.ALL, genre != null, subgenre != null, saga != null, author != null, covers != ShelfCovers.ALL, ratings != ShelfRatings.ALL || minimumRating != null, collectionCompletion != CollectionCompletion.ALL, bookFormat != null).count { it }
     fun select(books: List<LibraryBook>, currentId: String?): List<LibraryBook> {
         val terms = key(query).split(Regex("\\s+")).filter(String::isNotBlank)
         val matches = books.filter { book ->
@@ -42,6 +43,7 @@ data class ShelfFilters(
                 (subgenre == null || book.selectedSubgenres.ifEmpty { listOf("Sem subgênero") }.any { key(it) == key(subgenre) }) &&
                 (saga == null || key(book.saga.ifBlank { "Sem saga" }) == key(saga)) &&
                 (author == null || key(book.author.ifBlank { "Sem autor" }) == key(author)) &&
+                (bookFormat == null || book.bookFormat == bookFormat) &&
                 (when (ratings) { ShelfRatings.ALL -> true; ShelfRatings.RATED -> book.rating != null; ShelfRatings.UNRATED -> book.rating == null }) &&
                 (minimumRating == null || book.rating?.let { it >= minimumRating } == true) &&
                 when (status) {

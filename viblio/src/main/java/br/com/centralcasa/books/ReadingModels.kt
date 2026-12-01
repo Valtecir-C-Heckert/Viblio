@@ -16,7 +16,9 @@ data class LibraryBook(
     val rating: Double? = null, val pagesKnown: Boolean = true, val readFinished: Boolean = false,
     val catalogId:String?=null,val catalogSource:String="", val archived:Boolean=false,
     /** Local photo of the physical spine (same storage as covers); blank keeps the procedural spine. */
-    val spineImage: String = ""
+    val spineImage: String = "",
+    /** Edition format: "physical" (Físico) or "ebook" (E-book). */
+    val bookFormat: String = "physical",
 ) {
     val selectedSubgenres get() = subgenres.ifEmpty { listOf(subgenre).filter(String::isNotBlank) }
     val percent get() = if (!pagesKnown) { if (readFinished) 100 else 0 } else (currentPage.toLong() * 100 / totalPages.coerceAtLeast(1)).toInt()
@@ -25,6 +27,7 @@ data class LibraryBook(
         require(catalogId==null || catalogId.toLongOrNull()!=null && catalogSource.isNotBlank() && catalogSource.length<=200) { "Vínculo do catálogo inválido." }
         validateRating(rating)
         require(kind in CollectionKinds.labels.keys && kind != "all") { "Tipo inválido." }
+        require(bookFormat in formats) { "Formato do livro inválido." }
         require(pagesKnown || collectionId.isNotBlank() && totalPages == 1 && currentPage == 0) { "Páginas desconhecidas só são aceitas em volumes de uma coleção." }
         require(sequenceNumber == null || sequenceNumber in 1..10000) { "Número na saga: use um número entre 1 e 10.000 ou deixe vazio." }
         require(selectedSubgenres.size <= 3) { "Escolha até três subgêneros por livro." }
@@ -39,7 +42,11 @@ data class LibraryBook(
         require(id.isNotBlank() && id.length <= 200) { "Identificador inválido." }
         return this
     }
-    companion object { val backgrounds = setOf("black", "graphite", "slate", "warm", "blue", "wine", "cover") }
+    companion object {
+        val backgrounds = setOf("black", "graphite", "slate", "warm", "blue", "wine", "cover")
+        val formats = setOf("physical", "ebook")
+        fun formatLabel(format: String): String = if (format == "ebook") "E-book" else "Físico"
+    }
 }
 data class ReadingSession(
     val id: String = UUID.randomUUID().toString(), val bookId: String,

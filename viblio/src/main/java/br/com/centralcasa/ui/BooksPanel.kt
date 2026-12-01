@@ -216,7 +216,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
         out.putString("books.subgenre", shelfFilters.subgenre); out.putString("books.genre", shelfFilters.genre); out.putString("books.author", shelfFilters.author)
         out.putString("books.ratings", shelfFilters.ratings.name); shelfFilters.minimumRating?.let { out.putDouble("books.minimumRating", it) }
         out.putString("books.completion",shelfFilters.collectionCompletion.name)
-        out.putString("books.covers", shelfFilters.covers.name); out.putString("books.sort", shelfFilters.sort.name)
+        out.putString("books.covers", shelfFilters.covers.name); out.putString("books.sort", shelfFilters.sort.name); out.putString("books.bookFormat", shelfFilters.bookFormat)
         out.putString("books.saga", shelfFilters.saga); out.putString("books.order", ShelfOrder.encode(shelfFilters.order)); out.putInt("books.scroll", shelfScroll)
         collectionEditor?.let { c ->
             out.putString("collection.edit.id", c.id); out.putString("collection.edit.kind", c.kind)
@@ -236,7 +236,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
             out.putString("books.edit.page", fields["page"]?.text?.toString() ?: b.currentPage.toString())
             out.putString("books.edit.saga", b.saga)
             out.putString("books.edit.sequence", b.sequenceNumber?.toString())
-            out.putString("books.edit.kind", b.kind); out.putString("books.edit.collectionId", b.collectionId); out.putString("books.edit.publisher", b.publisher)
+            out.putString("books.edit.kind", b.kind); out.putString("books.edit.bookFormat", b.bookFormat); out.putString("books.edit.collectionId", b.collectionId); out.putString("books.edit.publisher", b.publisher)
             out.putBoolean("books.edit.pagesKnown", b.pagesKnown); out.putBoolean("books.edit.readFinished", b.readFinished)
             if (b.rating != null) out.putDouble("books.edit.rating", b.rating)
             out.putString("books.edit.catalogId",b.catalogId);out.putString("books.edit.catalogSource",b.catalogSource)
@@ -258,7 +258,8 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
             sort = runCatching { ShelfSort.valueOf(state.getString("books.sort").orEmpty()) }.getOrDefault(ShelfSort.TITLE),
             ratings = runCatching { ShelfRatings.valueOf(state.getString("books.ratings").orEmpty()) }.getOrDefault(ShelfRatings.ALL),
             minimumRating = if (state.containsKey("books.minimumRating")) state.getDouble("books.minimumRating") else null,
-            saga = state.getString("books.saga"), order = ShelfOrder.decode(state.getString("books.order").orEmpty()).ifEmpty { if(manualIsDefault() || manualDraft!=null || useManualShelfOrder && manualView) emptyList() else shelfOrderDefaults() }
+            saga = state.getString("books.saga"), order = ShelfOrder.decode(state.getString("books.order").orEmpty()).ifEmpty { if(manualIsDefault() || manualDraft!=null || useManualShelfOrder && manualView) emptyList() else shelfOrderDefaults() },
+            bookFormat = state.getString("books.bookFormat")?.takeIf { it in LibraryBook.formats },
         )
         shelfFilters = migrateShelfFilter(shelfFilters)
         shelfScroll = state.getInt("books.scroll")
@@ -275,7 +276,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
             editor = LibraryBook(id, state.getString("books.edit.title").orEmpty(), state.getString("books.edit.author").orEmpty(), state.getString("books.edit.genre").orEmpty(), state.getString("books.edit.total")?.toIntOrNull() ?: 0, state.getString("books.edit.page")?.toIntOrNull() ?: 0, state.getString("books.edit.cover").orEmpty(), state.getString("books.edit.background") ?: "black", sequenceNumber = state.getString("books.edit.sequence")?.toIntOrNull(), saga = state.getString("books.edit.saga").orEmpty(), subgenre = state.getString("books.edit.subgenre").orEmpty(), subgenres = state.getStringArrayList("books.edit.subgenres").orEmpty(), kind = state.getString("books.edit.kind") ?: "book",
                 collectionId = state.getString("books.edit.collectionId").orEmpty(), publisher = state.getString("books.edit.publisher").orEmpty(),
                 rating = if (state.containsKey("books.edit.rating")) state.getDouble("books.edit.rating") else null,
-                pagesKnown = state.getBoolean("books.edit.pagesKnown", true), readFinished = state.getBoolean("books.edit.readFinished"),catalogId=state.getString("books.edit.catalogId"),catalogSource=state.getString("books.edit.catalogSource").orEmpty(),spineImage=state.getString("books.edit.spine").orEmpty())
+                pagesKnown = state.getBoolean("books.edit.pagesKnown", true), readFinished = state.getBoolean("books.edit.readFinished"),catalogId=state.getString("books.edit.catalogId"),catalogSource=state.getString("books.edit.catalogSource").orEmpty(),spineImage=state.getString("books.edit.spine").orEmpty(),bookFormat=state.getString("books.edit.bookFormat")?.takeIf { it in LibraryBook.formats } ?: "physical")
             newBook = state.getBoolean("books.edit.new")
         }
     }
@@ -490,7 +491,8 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
             subgenre = data.optString("subgenre").takeIf { it.isNotBlank() }, genre = data.optString("genre").takeIf { it.isNotBlank() }, saga = data.optString("saga").takeIf { it.isNotBlank() },
             author = data.optString("author").takeIf { it.isNotBlank() }, covers = ShelfCovers.valueOf(data.optString("covers", "ALL")),
             ratings = ShelfRatings.valueOf(data.optString("ratings", "ALL")), minimumRating = if (data.isNull("minimumRating")) null else data.getDouble("minimumRating"),
-            order = ShelfOrder.decode(data.optString("order")).ifEmpty { if(manualIsDefault())emptyList() else shelfOrderDefaults() })
+            order = ShelfOrder.decode(data.optString("order")).ifEmpty { if(manualIsDefault())emptyList() else shelfOrderDefaults() },
+            bookFormat = data.optString("bookFormat").takeIf { it in LibraryBook.formats })
     }.getOrDefault(ShelfFilters(order = shelfOrderDefaults())).let(::migrateShelfFilter)
     private fun migrateShelfFilter(value: ShelfFilters): ShelfFilters {
         val category = BookGenres.split(value.genre.orEmpty())
@@ -502,7 +504,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
         if(manualDraft!=null) return
         settings.set("BOOK_SHELF_FILTERS:$shelfType", org.json.JSONObject().apply {
             put("completion",shelfFilters.collectionCompletion.name);put("query", shelfFilters.query); put("status", shelfFilters.status.name); put("genre", shelfFilters.genre.orEmpty()); put("subgenre", shelfFilters.subgenre.orEmpty())
-            put("saga", shelfFilters.saga.orEmpty()); put("author", shelfFilters.author.orEmpty()); put("covers", shelfFilters.covers.name)
+            put("saga", shelfFilters.saga.orEmpty()); put("author", shelfFilters.author.orEmpty()); put("covers", shelfFilters.covers.name); put("bookFormat", shelfFilters.bookFormat.orEmpty())
             put("ratings", shelfFilters.ratings.name); put("minimumRating", shelfFilters.minimumRating ?: org.json.JSONObject.NULL)
             put("order", ShelfOrder.encode(shelfFilters.order))
         }.toString())
@@ -1159,7 +1161,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
             }
             val filtered=shelfFilters.select(candidates,currentShelfId)
             val matches=if(useManual) ManualShelfOrder.select(if(arranging) all else filtered,manualDraft ?: savedManualOrder()) else filtered
-            val active = listOfNotNull(shelfFilters.collectionCompletion.takeIf {it!=CollectionCompletion.ALL}?.label,shelfFilters.status.takeIf { it != ShelfStatus.ALL }?.label, shelfFilters.genre, shelfFilters.subgenre, shelfFilters.saga, shelfFilters.author, shelfFilters.covers.takeIf { it != ShelfCovers.ALL }?.label)
+            val active = listOfNotNull(shelfFilters.collectionCompletion.takeIf {it!=CollectionCompletion.ALL}?.label,shelfFilters.status.takeIf { it != ShelfStatus.ALL }?.label, shelfFilters.bookFormat?.let(LibraryBook::formatLabel), shelfFilters.genre, shelfFilters.subgenre, shelfFilters.saga, shelfFilters.author, shelfFilters.covers.takeIf { it != ShelfCovers.ALL }?.label)
             if (gallery) {
                 galleryClearSearch?.visibility = if (shelfFilters.query.isNotEmpty()) View.VISIBLE else View.GONE
                 galleryFilterChip?.text = if (shelfFilters.activeCount > 0) "Filtros (${shelfFilters.activeCount}) ▾" else "Filtros ▾"
@@ -1839,6 +1841,8 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
         val ratingIndex = shelfFilters.minimumRating?.let { (it * 2).toInt() + 2 } ?: when (shelfFilters.ratings) { ShelfRatings.ALL -> 0; ShelfRatings.RATED -> 1; ShelfRatings.UNRATED -> 2 }
         val ratingFilter = select("Nota", ratingOptions, ratingIndex)
         val covers = select("Capa", ShelfCovers.entries.map { it.label }, shelfFilters.covers.ordinal)
+        val formatValues = listOf<String?>(null, "physical", "ebook")
+        val formatFilter = select("Formato", listOf("Todos", "Físico", "E-book"), formatValues.indexOf(shelfFilters.bookFormat).coerceAtLeast(0))
         ui.label(body, "Ordenar por prioridade", 20, bold = true).apply {
             typeface = Typeface.create("serif", Typeface.BOLD); (layoutParams as LinearLayout.LayoutParams).topMargin = ui.dp(12)
         }
@@ -1949,7 +1953,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
                     saga = sagas[saga.selectedItemPosition].takeIf { shelfType !in listOf("manga", "comic") && saga.selectedItemPosition > 0 }, author = authors[author.selectedItemPosition].takeIf { author.selectedItemPosition > 0 },
                     ratings = when (ratingFilter.selectedItemPosition) { 0 -> ShelfRatings.ALL; 2 -> ShelfRatings.UNRATED; else -> ShelfRatings.RATED },
                     minimumRating = if (ratingFilter.selectedItemPosition >= 3) (ratingFilter.selectedItemPosition - 2) / 2.0 else null,
-                    covers = ShelfCovers.entries[covers.selectedItemPosition], order = priorities.toList().ifEmpty { listOf(ShelfOrder(ShelfField.TITLE)) })
+                    covers = ShelfCovers.entries[covers.selectedItemPosition], bookFormat = formatValues[formatFilter.selectedItemPosition], order = priorities.toList().ifEmpty { listOf(ShelfOrder(ShelfField.TITLE)) })
                 shelfScroll = 0; persistShelfFilters(); changed()
             }.setNeutralButton("Limpar") { _, _ -> manualView=false;shelfFilters = ShelfFilters(order = shelfOrderDefaults()); shelfScroll = 0; persistShelfFilters(); changed() }
             .setNegativeButton("Cancelar", null).show()
@@ -2753,7 +2757,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
             },
             LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(5) },
         )
-        val metaLine = listOf(b.author, b.publisher, b.genre).map { it.trim() }.filter { it.isNotBlank() }.joinToString(" · ")
+        val metaLine = listOf(b.author, b.publisher, b.genre, LibraryBook.formatLabel(b.bookFormat)).map { it.trim() }.filter { it.isNotBlank() }.joinToString(" · ")
         if (metaLine.isNotBlank()) {
             hero.addView(
                 galleryText(metaLine, 12f, palette.muted).apply {
@@ -3384,6 +3388,11 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
                 fields.clear(); changed()
             }
         }
+        formatFieldClassic(classification, b.bookFormat) { chosen ->
+            captureEditor()
+            editor = editor?.copy(bookFormat = chosen)
+            fields.clear(); changed()
+        }
         genreFields(classification)
         val saga = section("Saga e edição", "Opcional. As sugestões usam as sagas já cadastradas.")
         suggestedField(saga, "saga", "Nome da saga", b.saga, repository.books().map { it.saga })
@@ -3517,6 +3526,48 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
             },
             LinearLayout.LayoutParams(0, -2, 1f),
         )
+        parent.addView(View(activity).apply { setBackgroundColor(hairline) }, LinearLayout.LayoutParams(-1, 1))
+    }
+
+    private fun formatFieldClassic(parent: LinearLayout, currentFormat: String, onChoose: (String) -> Unit) {
+        val keys = listOf("physical", "ebook")
+        val labels = arrayOf("Físico", "E-book")
+        ui.label(parent, "Formato", 12, ui.muted, true)
+        ui.action(parent, "${LibraryBook.formatLabel(currentFormat)}  ▾") {
+            AlertDialog.Builder(activity).setTitle("Formato").setItems(labels) { _, index ->
+                val chosen = keys[index]
+                if (chosen != currentFormat) onChoose(chosen)
+            }.setNegativeButton("Cancelar", null).show()
+        }.apply {
+            tag = "editor-book-format"
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            background = ui.outlined(0x40151515)
+            (layoutParams as LinearLayout.LayoutParams).bottomMargin = ui.dp(10)
+        }
+    }
+
+    private fun formatColophonRowGallery(parent: LinearLayout, palette: DisplayUi, currentFormat: String, onChoose: (String) -> Unit) {
+        val hairline = palette.galleryHairline(105)
+        val fRow = ui.row().apply {
+            tag = "editor-book-format"
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, ui.dp(10), 0, ui.dp(10))
+        }
+        parent.addView(fRow, LinearLayout.LayoutParams(-1, -2))
+        fRow.addView(editorText("Formato", 12.5f, palette.muted), LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = ui.dp(12) })
+        listOf("physical" to "Físico", "ebook" to "E-book").forEachIndexed { idx, (key, label) ->
+            val on = currentFormat == key
+            fRow.addView(
+                editorText(label, 12f, if (on) palette.background else palette.text, medium = on).apply {
+                    tag = "editor-book-format:$key"
+                    setPadding(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(6))
+                    background = if (on) palette.pillShape(palette.accent, 14) else palette.pillShape(palette.surface, 14, hairline)
+                    isFocusable = true
+                    setOnClickListener { if (currentFormat != key) onChoose(key) }
+                },
+                LinearLayout.LayoutParams(-2, -2).apply { if (idx == 0) marginEnd = ui.dp(6) },
+            )
+        }
         parent.addView(View(activity).apply { setBackgroundColor(hairline) }, LinearLayout.LayoutParams(-1, 1))
     }
 
@@ -3851,6 +3902,11 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
                 editor = editor?.copy(kind = chosen)
                 fields.clear(); changed()
             }
+        }
+        formatColophonRowGallery(parent, palette, b.bookFormat) { chosen ->
+            captureEditor()
+            editor = editor?.copy(bookFormat = chosen)
+            fields.clear(); changed()
         }
         fields["publisher"] = editorColophonInputRow(parent, palette, "Editora", b.publisher, "Opcional", vocabulary = repository.books().map { it.publisher } + repository.collections().map { it.publisher })
         genreColophonRowsGallery(parent, palette)

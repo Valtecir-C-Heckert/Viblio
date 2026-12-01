@@ -142,7 +142,8 @@ class LibraryRepository(private val context: Context, private val databaseName: 
         val link=if(column<0 || isNull(column)) null else runCatching {
             org.json.JSONObject(getString(column)).let { it.getString("id") to it.getString("source") }
         }.getOrNull()
-        return LibraryBook(string("id"), string("title"), string("author"), string("genre"), number("total_pages").toInt(), number("current_page").toInt(), string("cover"), string("background"), number("updated_at"), if (isNull(getColumnIndexOrThrow("sequence_number"))) null else number("sequence_number").toInt(), string("saga"), string("subgenre"), org.json.JSONArray(string("subgenres")).let { array -> (0 until array.length()).map { array.getString(it) } }, string("kind"), string("collection_id"), string("publisher"), optionalDouble("rating"), number("pages_known") == 1L, number("read_finished") == 1L).copy(catalogId=link?.first,catalogSource=link?.second.orEmpty(),archived=getColumnIndex("archived").let {it>=0 && getLong(it)!=0L},spineImage=getColumnIndex("spine_image").takeIf {it>=0 && !isNull(it)}?.let(::getString).orEmpty())
+        val fmt = getColumnIndex("book_format").takeIf { it >= 0 && !isNull(it) }?.let(::getString)?.takeIf { it in LibraryBook.formats } ?: "physical"
+        return LibraryBook(string("id"), string("title"), string("author"), string("genre"), number("total_pages").toInt(), number("current_page").toInt(), string("cover"), string("background"), number("updated_at"), if (isNull(getColumnIndexOrThrow("sequence_number"))) null else number("sequence_number").toInt(), string("saga"), string("subgenre"), org.json.JSONArray(string("subgenres")).let { array -> (0 until array.length()).map { array.getString(it) } }, string("kind"), string("collection_id"), string("publisher"), optionalDouble("rating"), number("pages_known") == 1L, number("read_finished") == 1L).copy(catalogId=link?.first,catalogSource=link?.second.orEmpty(),archived=getColumnIndex("archived").let {it>=0 && getLong(it)!=0L},spineImage=getColumnIndex("spine_image").takeIf {it>=0 && !isNull(it)}?.let(::getString).orEmpty(),bookFormat=fmt)
     }
     fun books(includeArchived:Boolean=false): List<LibraryBook> = readableDatabase.rawQuery("SELECT books.*,preferences.value AS catalog_binding FROM books LEFT JOIN preferences ON preferences.key='catalog:'||books.id"+(if(includeArchived) "" else " WHERE books.archived=0")+" ORDER BY books.title COLLATE NOCASE", null).use { c -> buildList { while (c.moveToNext()) add(c.book()) } }
     fun book(id: String): LibraryBook? = readableDatabase.rawQuery("SELECT books.*,preferences.value AS catalog_binding FROM books LEFT JOIN preferences ON preferences.key='catalog:'||books.id WHERE books.id=?", arrayOf(id)).use { if (it.moveToFirst()) it.book() else null }
@@ -174,7 +175,7 @@ class LibraryRepository(private val context: Context, private val databaseName: 
             require(active?.bookId != book.id || (book(id = book.id)!!.currentPage == book.currentPage && book.totalPages >= active.startPage)) { "Finalize ou descarte a sessão antes de alterar as páginas deste livro." }
             val values = ContentValues().apply {
                 put("archived",if(book.archived)1 else 0); put("id", book.id); put("title", book.title.trim()); put("author", book.author.trim()); put("genre", book.genre.trim()); put("saga", book.saga.trim()); put("subgenre", book.subgenre); put("subgenres", org.json.JSONArray(book.selectedSubgenres).toString())
-                put("kind", book.kind); put("collection_id", book.collectionId); put("publisher", book.publisher)
+                put("kind", book.kind); put("book_format", book.bookFormat); put("collection_id", book.collectionId); put("publisher", book.publisher)
                 if (book.rating == null) putNull("rating") else put("rating", book.rating)
                 put("pages_known", if (book.pagesKnown) 1 else 0); put("read_finished", if (book.readFinished) 1 else 0)
                 put("total_pages", book.totalPages); put("current_page", book.currentPage); put("cover", book.cover); put("spine_image", book.spineImage); put("background", book.background); put("updated_at", book.updatedAt); if (book.sequenceNumber == null) putNull("sequence_number") else put("sequence_number", book.sequenceNumber)
@@ -351,14 +352,14 @@ class LibraryRepository(private val context: Context, private val databaseName: 
 
     private class SharedLease(val helper: SharedHelper, var refs: Int)
 
-    private class SharedHelper(context: Context, name: String) : SQLiteOpenHelper(context, name, null, 12) {
+    private class SharedHelper(context: Context, name: String) : SQLiteOpenHelper(context, name, null, 13) {
         init { setWriteAheadLoggingEnabled(true) }
         override fun onConfigure(db: SQLiteDatabase) {
             db.setForeignKeyConstraintsEnabled(true)
             runCatching { db.rawQuery("PRAGMA busy_timeout = 5000", null).use { it.moveToFirst() } }
         }
         override fun onCreate(db: SQLiteDatabase) {
-            db.execSQL("CREATE TABLE books(id TEXT PRIMARY KEY,title TEXT NOT NULL,author TEXT NOT NULL,genre TEXT NOT NULL,total_pages INTEGER NOT NULL,current_page INTEGER NOT NULL,cover TEXT NOT NULL,background TEXT NOT NULL,updated_at INTEGER NOT NULL,sequence_number INTEGER,saga TEXT NOT NULL DEFAULT '',subgenre TEXT NOT NULL DEFAULT '',subgenres TEXT NOT NULL DEFAULT '[]',kind TEXT NOT NULL DEFAULT 'book',collection_id TEXT NOT NULL DEFAULT '',publisher TEXT NOT NULL DEFAULT '',rating REAL,pages_known INTEGER NOT NULL DEFAULT 1,read_finished INTEGER NOT NULL DEFAULT 0,archived INTEGER NOT NULL DEFAULT 0,spine_image TEXT NOT NULL DEFAULT '')")
+            db.execSQL("CREATE TABLE books(id TEXT PRIMARY KEY,title TEXT NOT NULL,author TEXT NOT NULL,genre TEXT NOT NULL,total_pages INTEGER NOT NULL,current_page INTEGER NOT NULL,cover TEXT NOT NULL,background TEXT NOT NULL,updated_at INTEGER NOT NULL,sequence_number INTEGER,saga TEXT NOT NULL DEFAULT '',subgenre TEXT NOT NULL DEFAULT '',subgenres TEXT NOT NULL DEFAULT '[]',kind TEXT NOT NULL DEFAULT 'book',collection_id TEXT NOT NULL DEFAULT '',publisher TEXT NOT NULL DEFAULT '',rating REAL,pages_known INTEGER NOT NULL DEFAULT 1,read_finished INTEGER NOT NULL DEFAULT 0,archived INTEGER NOT NULL DEFAULT 0,spine_image TEXT NOT NULL DEFAULT '',book_format TEXT NOT NULL DEFAULT 'physical')")
             db.execSQL("CREATE TABLE sessions(id TEXT PRIMARY KEY,book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,started_at INTEGER NOT NULL,finished_at INTEGER NOT NULL,duration_ms INTEGER NOT NULL,start_page INTEGER NOT NULL,end_page INTEGER NOT NULL,reading_day TEXT)")
             createCollections(db)
             createDates(db)
@@ -410,6 +411,7 @@ class LibraryRepository(private val context: Context, private val databaseName: 
             }
             // Additive only: existing books, sessions and covers stay untouched.
             if (oldVersion < 12) db.execSQL("ALTER TABLE books ADD COLUMN spine_image TEXT NOT NULL DEFAULT ''")
+            if (oldVersion < 13) db.execSQL("ALTER TABLE books ADD COLUMN book_format TEXT NOT NULL DEFAULT 'physical'")
             if (oldVersion < 7) {
                 // Update classification in place: never replace books or their reading records.
                 val rows = db.rawQuery("SELECT * FROM books", null).use { c -> buildList {

@@ -230,3 +230,40 @@ def test_stage_edit_page_limit_delete_and_metadata_privacy(api):
     call(api,a,f'/v1/clubs/{group}/stages/{s2}',method='DELETE',code=409)
 
 
+def test_club_message_spoilers_and_reactions(api):
+    a,b,outsider=setup(api);group=club(api,a);invite(api,a,b,group)
+    result(sync(api,a,snapshot()))
+    proposal=call(api,a,f'/v1/clubs/{group}/proposals',{'book_id':'book'})['id']
+    call(api,a,f'/v1/clubs/{group}/vote',{'proposal_id':proposal})
+    call(api,a,f'/v1/clubs/{group}/start',{'proposal_id':proposal,'due_at':future(30)})
+    stage=call(api,a,f'/v1/clubs/{group}/stages',{'page_limit':50,'discuss_at':future(10),'is_open':True})['id']
+    mpath=f'/v1/clubs/{group}/stages/{stage}/messages'
+
+    # Spoiler message + reply masking
+    sp_id=call(api,a,mpath,{'body':'Segredo do capítulo 12!','has_spoiler':True})['id']
+    rep_id=call(api,b,mpath,{'body':'Nossa, choquei também!','reply_to_id':sp_id})['id']
+    items=get(api,b,mpath)['items']
+    sp_msg=next(m for m in items if m['id']==sp_id)
+    rep_msg=next(m for m in items if m['id']==rep_id)
+    assert sp_msg['has_spoiler'] is True and sp_msg['reactions']=={'counts':{},'mine':None,'total':0}
+    assert rep_msg['has_spoiler'] is False
+    assert rep_msg['reply_to']['has_spoiler'] is True and rep_msg['reply_to']['body']==''
+
+    # Reactions: add, switch, remove, and access control
+    rpath=f'{mpath}/{sp_id}/reaction'
+    res_b=call(api,b,rpath,{'reaction':'fire'},'PUT')
+    assert res_b['reactions']=={'counts':{'fire':1},'mine':'fire','total':1}
+    res_a=call(api,a,rpath,{'reaction':'fire'},'PUT')
+    assert res_a['reactions']=={'counts':{'fire':2},'mine':'fire','total':2}
+    res_a2=call(api,a,rpath,{'reaction':'heart'},'PUT')
+    assert res_a2['reactions']=={'counts':{'fire':1,'heart':1},'mine':'heart','total':2}
+    call(api,a,rpath,{'reaction':'invalid'},'PUT',422)
+    call(api,outsider,rpath,{'reaction':'clap'},'PUT',404)
+    cleared=call(api,a,rpath,method='DELETE')
+    assert cleared['reactions']=={'counts':{'fire':1},'mine':None,'total':1}
+    # Listed message reflects persisted reactions
+    refreshed=next(m for m in get(api,b,mpath)['items'] if m['id']==sp_id)
+    assert refreshed['reactions']=={'counts':{'fire':1},'mine':'fire','total':1}
+
+
+

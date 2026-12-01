@@ -129,6 +129,9 @@ class AccountPanel(private val activity:Activity,private val ui:DisplayUi,privat
                 changed()
             }.apply {background=ui.outlined();(layoutParams as LinearLayout.LayoutParams).topMargin=ui.dp(10)}
         }
+        ui.action(parent,"Exportar minha estante") {
+            ShelfExportDialog(activity,ui).show()
+        }.apply {tag="account-export-shelf";background=ui.outlined();(layoutParams as LinearLayout.LayoutParams).topMargin=ui.dp(10)}
         ui.action(parent,"Removidos da Estante",onClick=::removed).apply {background=ui.outlined();(layoutParams as LinearLayout.LayoutParams).topMargin=ui.dp(10)}
         ui.action(parent,"Continuar na Estante",onClick=shelf)
         val version=br.com.viblio.account.AppUpdateChecker.currentVersion(activity)

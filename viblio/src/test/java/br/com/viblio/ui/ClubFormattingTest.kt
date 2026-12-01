@@ -90,5 +90,27 @@ class ClubFormattingTest {
         assertEquals("5 comentários ›", ClubFormatting.pastStageCommentsLabel(5L, 0L))
         assertEquals("5 comentários (2 novas) ›", ClubFormatting.pastStageCommentsLabel(5L, 2L))
     }
+
+    @Test
+    fun parsesInlineSpoilersSafely() {
+        val plain = ClubFormatting.parseInlineSpoilers("Sem spoiler nenhum")
+        assertEquals(1, plain.size)
+        assertEquals(false, plain[0].isSpoiler)
+
+        val multi = ClubFormatting.parseInlineSpoilers("Antes ||segredo 1|| meio ||segredo 2|| fim")
+        assertEquals(5, multi.size)
+        assertEquals(ClubFormatting.SpoilerSegment("Antes ", false), multi[0])
+        assertEquals(ClubFormatting.SpoilerSegment("segredo 1", true), multi[1])
+        assertEquals(ClubFormatting.SpoilerSegment(" meio ", false), multi[2])
+        assertEquals(ClubFormatting.SpoilerSegment("segredo 2", true), multi[3])
+        assertEquals(ClubFormatting.SpoilerSegment(" fim", false), multi[4])
+
+        // Empty or unclosed || stays plain text
+        val unclosed = ClubFormatting.parseInlineSpoilers("Texto ||sem fechar")
+        assertEquals(listOf(ClubFormatting.SpoilerSegment("Texto ||sem fechar", false)), unclosed)
+
+        val empty = ClubFormatting.parseInlineSpoilers("Nada ||  || aqui")
+        assertEquals(false, empty.any { it.isSpoiler })
+    }
 }
 

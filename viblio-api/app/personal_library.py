@@ -237,6 +237,7 @@ def validate_snapshot(data):
                 updated_at=row.get('updatedAt')
                 if updated_at is not None and (type(updated_at) is not int or not 0<=updated_at<2**63):raise HTTPException(422,'Data de atualização inválida.')
                 if row.get('kind','book') not in ('book','manga','comic'):raise HTTPException(422,'Tipo inválido.')
+                if section=='books' and row.get('bookFormat','physical') not in ('physical','ebook'):raise HTTPException(422,'Formato do livro inválido.')
                 if row.get('sequenceNumber') is not None and (type(row['sequenceNumber']) is not int or not 1<=row['sequenceNumber']<=10000):raise HTTPException(422,'Volume inválido.')
                 if row.get('background','black') not in ('black','graphite','slate','warm','blue','wine','cover'):raise HTTPException(422,'Fundo inválido.')
                 tags=row.get('subgenres',[])

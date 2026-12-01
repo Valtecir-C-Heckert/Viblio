@@ -99,5 +99,37 @@ internal object ClubFormatting {
         if (comments <= 0L) return "Conversa ›"
         return "${stageCommentsSummary(comments, unread)} ›"
     }
+
+    data class SpoilerSegment(val text: String, val isSpoiler: Boolean)
+
+    /**
+     * Parses inline ||spoiler|| spans cleanly; ignores empty "||||" and leaves unclosed "||" as plain text.
+     */
+    fun parseInlineSpoilers(input: String): List<SpoilerSegment> {
+        if (input.isEmpty() || !input.contains("||")) return listOf(SpoilerSegment(input, false))
+        val out = mutableListOf<SpoilerSegment>()
+        var idx = 0
+        while (idx < input.length) {
+            val open = input.indexOf("||", idx)
+            if (open < 0) {
+                out.add(SpoilerSegment(input.substring(idx), false))
+                break
+            }
+            val close = input.indexOf("||", open + 2)
+            if (close < 0) {
+                out.add(SpoilerSegment(input.substring(idx), false))
+                break
+            }
+            if (open > idx) out.add(SpoilerSegment(input.substring(idx, open), false))
+            val inner = input.substring(open + 2, close)
+            if (inner.isNotBlank()) {
+                out.add(SpoilerSegment(inner, true))
+            } else {
+                out.add(SpoilerSegment(input.substring(open, close + 2), false))
+            }
+            idx = close + 2
+        }
+        return out
+    }
 }
 

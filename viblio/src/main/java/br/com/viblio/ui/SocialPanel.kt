@@ -47,7 +47,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
     private var clubFeedEpoch=0;private var clubFeedBusy=false;private var coverRedrawScheduled=false
     private var tab="feed";private var feedFilter="all";private var people=false;private var inviteClub:String?=null;private var club:String?=null;private var round:String?=null;private var stage:String?=null
     private var data=JsonObject();private var rows=emptyList<JsonObject>();private var cursor:String?=null;private var messageBefore:String?=null
-    private var draft="";private var replyToId:Long?=null;private var replyToUser="";private var editedAt=0L;private var scheduled=false;private var delay=30000L
+    private var draft="";private var replyToId:Long?=null;private var replyToUser="";private var composerSpoiler=false;private val revealedSpoilers=mutableSetOf<Long>();private val revealedInlineSpoilers=mutableSetOf<String>();private var editedAt=0L;private var scheduled=false;private var delay=30000L
     private val liveWorker=Executors.newSingleThreadExecutor()
     private val messagesWorker=Executors.newSingleThreadExecutor()
     private var liveTag:DiscussionConnection?=null;private var liveEpoch=0;private var livePath="";private var liveRetry=1000L
@@ -82,7 +82,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
         val target=if(section in listOf("feed","clubs","friends")) section else "feed"
         friends.hide(resetSelection=true)
         tab=target;people=false;inviteClub=null;club=null;round=null;stage=null;clubPage="home"
-        draft="";replyToId=null;replyToUser=""
+        draft="";replyToId=null;replyToUser="";composerSpoiler=false;revealedSpoilers.clear();revealedInlineSpoilers.clear()
         reset()
         if(active){
             if(target=="friends") changed() else load()
@@ -1399,8 +1399,8 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
         val context=Triple(club,clubPage,stage);val profile=identity
         activity.findViewById<ScrollView>(br.com.centralcasa.R.id.content_scroll)?.post {if(active && identity==profile && who()==profile && context==Triple(club,clubPage,stage))activity.findViewById<ScrollView>(br.com.centralcasa.R.id.content_scroll)?.scrollTo(0,0)}
     }
-    private fun clubNavigate(page:String){clubPage=page;stage=null;draft="";replyToId=null;replyToUser="";reset(preserveClub=true);load();scrollTop()}
-    private fun openDiscussion(s:JsonObject){val sid=id(s.s("id")) ?: return;if(busy && stage==sid)return;stage=sid;stageInfo=s;draft="";replyToId=null;replyToUser="";scrollToBottom=true;reset(preserveClub=true);load()}
+    private fun clubNavigate(page:String){clubPage=page;stage=null;draft="";replyToId=null;replyToUser="";composerSpoiler=false;revealedSpoilers.clear();revealedInlineSpoilers.clear();reset(preserveClub=true);load();scrollTop()}
+    private fun openDiscussion(s:JsonObject){val sid=id(s.s("id")) ?: return;if(busy && stage==sid)return;stage=sid;stageInfo=s;draft="";replyToId=null;replyToUser="";composerSpoiler=false;revealedSpoilers.clear();revealedInlineSpoilers.clear();scrollToBottom=true;reset(preserveClub=true);load()}
     private fun chooseBook(){booksQuery="";clubNavigate("books")}
     private fun clubBooks(parent:LinearLayout){
         title(parent,"Livros dos participantes",23)
@@ -2486,6 +2486,25 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
         }
         replyBanner=banner;replyBannerLabel=bannerText
 
+        // Compact Spoiler toggle row above input
+        lateinit var spoilerToggle:TextView
+        fun styleSpoilerToggle(){
+            val on=composerSpoiler
+            spoilerToggle.text=if(on)"⚠ Spoiler ativado" else "⚠ Spoiler"
+            spoilerToggle.setTextColor(if(on) ui.background else ui.muted)
+            spoilerToggle.background=if(on) ui.pillShape(ui.accent,12) else ui.pillShape(alphaColor(ui.background,180),12,borderColor)
+        }
+        val spoilerRow=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
+        if(stageInfo.y("is_open")) composerCard.addView(spoilerRow,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(6)})
+        spoilerToggle=gText("⚠ Spoiler",10.5f,ui.muted,medium=true).apply {
+            tag="club-spoiler-toggle"
+            setPadding(ui.dp(10),ui.dp(4),ui.dp(10),ui.dp(4))
+            isFocusable=true
+            setOnClickListener {composerSpoiler=!composerSpoiler;styleSpoilerToggle()}
+        }
+        styleSpoilerToggle()
+        spoilerRow.addView(spoilerToggle,LinearLayout.LayoutParams(-2,-2))
+
         val inputRow=ui.row().apply {gravity=Gravity.BOTTOM}
         composerCard.addView(inputRow,LinearLayout.LayoutParams(-1,-2))
 
@@ -2528,10 +2547,11 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                     if(!isEnabled)return@setOnClickListener
                     val payload=JsonObject().apply {
                         addProperty("body",draft)
+                        addProperty("has_spoiler",composerSpoiler)
                         replyToId?.let {addProperty("reply_to_id",it)}
                     }
                     scrollToBottom=true
-                    mutate("/v1/clubs/$club/stages/$stage/messages",body=payload){draft="";replyToId=null;replyToUser="";messageBefore=null}
+                    mutate("/v1/clubs/$club/stages/$stage/messages",body=payload){draft="";replyToId=null;replyToUser="";composerSpoiler=false;messageBefore=null}
                 }
                 inputRow.addView(this,LinearLayout.LayoutParams(-2,-2))
             }
@@ -2539,10 +2559,11 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
             action(inputRow,"Publicar",primary=true){
                 val payload=JsonObject().apply {
                     addProperty("body",draft)
+                    addProperty("has_spoiler",composerSpoiler)
                     replyToId?.let {addProperty("reply_to_id",it)}
                 }
                 scrollToBottom=true
-                mutate("/v1/clubs/$club/stages/$stage/messages",body=payload){draft="";replyToId=null;replyToUser="";messageBefore=null}
+                mutate("/v1/clubs/$club/stages/$stage/messages",body=payload){draft="";replyToId=null;replyToUser="";composerSpoiler=false;messageBefore=null}
             }.apply {
                 tag="club-send"
                 minHeight=ui.dp(40)
@@ -2555,6 +2576,139 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
         discussionControls()
         if(loaded)startLive()
     }
+
+    private fun toggleClubMessageReaction(messageId:Long,reaction:String,currentMine:String?){
+        val client=api ?: return;val c=club ?: return;val s=stage ?: return;val profile=identity
+        val targetRow=rows.firstOrNull {it.n("id")==messageId} ?: return
+        val removing=currentMine==reaction
+        val previousRx=targetRow.get("reactions")?.deepCopy()
+        val nextCounts=mutableMapOf<String,Int>()
+        val curCounts=targetRow.o("reactions").o("counts")
+        FeedGrouping.REACTION_ORDER.forEach {k->val n=curCounts.n(k).toInt();if(n>0)nextCounts[k]=n}
+        if(currentMine!=null && currentMine in FeedGrouping.REACTION_ORDER){
+            val prev=nextCounts[currentMine] ?: 0
+            if(prev<=1) nextCounts.remove(currentMine) else nextCounts[currentMine]=prev-1
+        }
+        if(!removing){
+            nextCounts[reaction]=(nextCounts[reaction] ?: 0)+1
+        }
+        val optObj=JsonObject().apply {
+            val cObj=JsonObject()
+            nextCounts.forEach {(k,v)->cObj.addProperty(k,v)}
+            add("counts",cObj)
+            if(removing) add("mine",JsonNull.INSTANCE) else addProperty("mine",reaction)
+            addProperty("total",nextCounts.values.sum())
+        }
+        targetRow.add("reactions",optObj)
+        messageList?.let(::renderMessages)
+
+        val path="/v1/clubs/$c/stages/$s/messages/$messageId/reaction"
+        reactionWorker.execute {
+            val res=runCatching {
+                if(removing) SocialRequests.call(client,path,"DELETE")
+                else SocialRequests.call(client,path,"PUT",JsonObject().apply {addProperty("reaction",reaction)})
+            }
+            handler.post {
+                if(closed || !active || identity!=profile || club!=c || stage!=s)return@post
+                res.fold({resp->
+                    val serverRx=resp.get("reactions")?.takeIf {it.isJsonObject}?.asJsonObject
+                    if(serverRx!=null){
+                        rows.firstOrNull {it.n("id")==messageId}?.add("reactions",serverRx)
+                        messageList?.let(::renderMessages)
+                    }
+                },{
+                    val r=rows.firstOrNull {it.n("id")==messageId}
+                    if(r!=null){
+                        if(previousRx!=null) r.add("reactions",previousRx) else r.remove("reactions")
+                        messageList?.let(::renderMessages)
+                    }
+                    Toast.makeText(activity,"Não foi possível registrar a reação.",Toast.LENGTH_SHORT).show()
+                })
+            }
+        }
+    }
+
+    private fun openClubReactionPicker(messageId:Long,currentMine:String?){
+        val labels=FeedGrouping.REACTION_ORDER.map {k->
+            val mark=if(k==currentMine)" · remover" else ""
+            "${FeedGrouping.reactionEmoji(k)}$mark"
+        }.toTypedArray()
+        tracked(AlertDialog.Builder(activity).setTitle("Reagir").setItems(labels){_,idx->
+            toggleClubMessageReaction(messageId,FeedGrouping.REACTION_ORDER[idx],currentMine)
+        }.setNegativeButton("Cancelar",null).create())
+    }
+
+    private fun buildInlineSpoilerCharSequence(msgId:Long,raw:String,onRevealToggle:()->Unit):Pair<CharSequence,Boolean>{
+        val segments=ClubFormatting.parseInlineSpoilers(raw)
+        if(segments.none {it.isSpoiler}) return raw to false
+        val sb=android.text.SpannableStringBuilder()
+        var spIdx=0
+        val veilBg=alphaColor(ui.activeSurface,240)
+        val revealedBg=ui.tint(ui.accent,36)
+        segments.forEach {seg->
+            if(!seg.isSpoiler){
+                sb.append(seg.text)
+            }else {
+                val key="$msgId:${spIdx++}"
+                val open=key in revealedInlineSpoilers
+                val start=sb.length
+                val shownText=if(open) " ${seg.text} " else " spoiler "
+                sb.append(shownText)
+                val end=sb.length
+                sb.setSpan(android.text.style.BackgroundColorSpan(if(open) revealedBg else veilBg),start,end,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                sb.setSpan(object:android.text.style.ClickableSpan(){
+                    override fun onClick(widget:View){
+                        if(key in revealedInlineSpoilers) revealedInlineSpoilers.remove(key) else revealedInlineSpoilers.add(key)
+                        onRevealToggle()
+                    }
+                    override fun updateDrawState(ds:android.text.TextPaint){
+                        ds.isUnderlineText=false
+                        ds.color=if(open) ui.text else ui.accent
+                    }
+                },start,end,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+        return sb to true
+    }
+
+    private fun renderMessageReactionsRow(container:LinearLayout,m:JsonObject,isOpen:Boolean,borderColor:Int){
+        val msgId=m.n("id")
+        val rx=m.o("reactions")
+        val counts=rx.o("counts")
+        val mine=rx.s("mine").takeIf {it in FeedGrouping.REACTION_ORDER}
+        FeedGrouping.REACTION_ORDER.forEach {k->
+            val count=counts.n(k).toInt()
+            if(count>0){
+                val isMine=mine==k
+                container.addView(
+                    gText("${FeedGrouping.reactionEmoji(k)} $count",10.5f,if(isMine) ui.accent else ui.text,medium=isMine).apply {
+                        tag="club-msg-rx:$msgId:$k"
+                        fontFeatureSettings="tnum"
+                        setPadding(ui.dp(7),ui.dp(3),ui.dp(7),ui.dp(3))
+                        background=ui.pillShape(if(isMine) ui.tint(ui.accent,42) else alphaColor(ui.surface,210),12,if(isMine) ui.accent else borderColor)
+                        if(isOpen){
+                            isFocusable=true
+                            setOnClickListener {toggleClubMessageReaction(msgId,k,mine)}
+                        }
+                    },
+                    LinearLayout.LayoutParams(-2,-2).apply {marginEnd=ui.dp(5)},
+                )
+            }
+        }
+        if(isOpen){
+            container.addView(
+                gText("+",11f,ui.muted,medium=true).apply {
+                    tag="club-msg-rx-add:$msgId"
+                    setPadding(ui.dp(7),ui.dp(2),ui.dp(7),ui.dp(2))
+                    background=ui.pillShape(alphaColor(ui.surface,170),12,borderColor)
+                    isFocusable=true
+                    setOnClickListener {openClubReactionPicker(msgId,mine)}
+                },
+                LinearLayout.LayoutParams(-2,-2).apply {marginEnd=ui.dp(8)},
+            )
+        }
+    }
+
     private fun renderMessages(parent:LinearLayout){
         val scroll=activity.findViewById<ScrollView>(br.com.centralcasa.R.id.content_scroll);val position=scroll?.scrollY ?: 0
         val wasNearBottom=scroll!=null && scroll.childCount>0 && (scroll.getChildAt(0).bottom-(scroll.height+position))<=ui.dp(80)
@@ -2593,16 +2747,20 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                     }else section(parent,dayText)
                 }
             }
+            val msgId=m.n("id")
             val replyTo=m.o("reply_to");val hasReply=replyTo.n("id")>0
             val username=m.s("username")
             val isMine=username==accounts.username
+            val isWholeSpoiler=m.y("has_spoiler")
+            val isRevealed=msgId in revealedSpoilers
+            val replyHidden=replyTo.y("has_spoiler")
 
             if(gallery){
                 // Literary Margin Notes Stream (ZERO rectangular boxes! Hairline separated, 2dp accent left rule on replies via Drawable)
                 val barW=ui.dp(2).coerceAtLeast(2).toFloat()
                 val barColor=ui.accent
                 val msgCol=ui.column().apply {
-                    tag="club-discussion-message:${m.n("id")}"
+                    tag="club-discussion-message:$msgId"
                     if(hasReply){
                         setPadding(ui.dp(14),0,0,0)
                         background=object:Drawable() {
@@ -2623,10 +2781,10 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                 })
 
                 if(hasReply){
-                    val snippet=replyTo.s("body").take(80)
+                    val snippet=if(replyHidden) "[Spoiler oculto]" else replyTo.s("body").take(80)
                     val quoteStr=if(snippet.isNotBlank())"↳ @${replyTo.s("username")}: $snippet" else "↳ em resposta a @${replyTo.s("username")}"
                     msgCol.addView(
-                        gText(quoteStr,10.5f,ui.muted).apply {maxLines=1;ellipsize=TextUtils.TruncateAt.END},
+                        gText(quoteStr,10.5f,if(replyHidden) ui.accent else ui.muted).apply {maxLines=1;ellipsize=TextUtils.TruncateAt.END},
                         LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(4)},
                     )
                 }
@@ -2648,37 +2806,65 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                 }
 
                 val bodyPadStart=if(hasReply) 0 else ui.dp(30)
-                msgCol.addView(
-                    gText(m.s("body"),14f,ui.text).apply {
-                        tag="club-message:${m.n("id")}"
-                        setLineSpacing(0f,1.22f)
-                        setPadding(bodyPadStart,0,0,0)
-                        if(m.y("can_delete"))setOnLongClickListener {confirm("Apagar esta mensagem?"){mutate("/v1/clubs/$club/stages/$stage/messages/${m.n("id")}","DELETE")};true}
-                    },
-                    LinearLayout.LayoutParams(-1,-2),
-                )
+                if(isWholeSpoiler && !isRevealed){
+                    msgCol.addView(
+                        gText("⚠ Spoiler · tocar para revelar",12f,ui.accent,medium=true).apply {
+                            tag="club-message-spoiler:$msgId"
+                            setPadding(ui.dp(12),ui.dp(9),ui.dp(12),ui.dp(9))
+                            background=ui.pillShape(alphaColor(ui.activeSurface,225),10,ui.tint(ui.accent,120))
+                            isFocusable=true
+                            setOnClickListener {revealedSpoilers.add(msgId);messageList?.let(::renderMessages)}
+                        },
+                        LinearLayout.LayoutParams(-1,-2).apply {marginStart=bodyPadStart},
+                    )
+                }else {
+                    val (formattedBody,hasInline)=buildInlineSpoilerCharSequence(msgId,m.s("body")){messageList?.let(::renderMessages)}
+                    msgCol.addView(
+                        TextView(activity).apply {
+                            text=formattedBody;textSize=14f;setTextColor(ui.text);includeFontPadding=false
+                            tag="club-message:$msgId"
+                            setLineSpacing(0f,1.22f)
+                            setPadding(bodyPadStart,0,0,0)
+                            if(hasInline){
+                                movementMethod=android.text.method.LinkMovementMethod.getInstance()
+                                highlightColor=Color.TRANSPARENT
+                            }
+                            if(m.y("can_delete"))setOnLongClickListener {confirm("Apagar esta mensagem?"){mutate("/v1/clubs/$club/stages/$stage/messages/$msgId","DELETE")};true}
+                        },
+                        LinearLayout.LayoutParams(-1,-2),
+                    )
+                    if(isWholeSpoiler){
+                        msgCol.addView(
+                            gText("Ocultar spoiler",10f,ui.accent).apply {
+                                setPadding(bodyPadStart,ui.dp(3),0,0);isFocusable=true
+                                setOnClickListener {revealedSpoilers.remove(msgId);messageList?.let(::renderMessages)}
+                            },
+                            LinearLayout.LayoutParams(-2,-2),
+                        )
+                    }
+                }
 
-                if(stageInfo.y("is_open") || m.y("can_delete")){
-                    val foot=ui.row().apply {setPadding(bodyPadStart,ui.dp(5),0,0)}
-                    msgCol.addView(foot,LinearLayout.LayoutParams(-1,-2))
-                    if(stageInfo.y("is_open")){
-                        foot.addView(
-                            gText("Responder",10.5f,ui.muted,medium=true).apply {
-                                setPadding(0,ui.dp(2),ui.dp(12),ui.dp(2));isFocusable=true
-                                setOnClickListener {replyToId=m.n("id");replyToUser=username;updateReplyBanner();composer?.requestFocus()}
-                            },
-                            LinearLayout.LayoutParams(-2,-2),
-                        )
-                    }
-                    if(m.y("can_delete")){
-                        foot.addView(
-                            gText("Apagar",10.5f,ui.muted,medium=true).apply {
-                                setPadding(0,ui.dp(2),ui.dp(8),ui.dp(2));isFocusable=true
-                                setOnClickListener {confirm("Apagar esta mensagem?"){mutate("/v1/clubs/$club/stages/$stage/messages/${m.n("id")}","DELETE")}}
-                            },
-                            LinearLayout.LayoutParams(-2,-2),
-                        )
-                    }
+                val foot=ui.row().apply {gravity=Gravity.CENTER_VERTICAL;setPadding(bodyPadStart,ui.dp(6),0,0)}
+                msgCol.addView(foot,LinearLayout.LayoutParams(-1,-2))
+                renderMessageReactionsRow(foot,m,stageInfo.y("is_open"),borderColor)
+                foot.addView(View(activity),LinearLayout.LayoutParams(0,1,1f))
+                if(stageInfo.y("is_open")){
+                    foot.addView(
+                        gText("Responder",10.5f,ui.muted,medium=true).apply {
+                            setPadding(ui.dp(6),ui.dp(2),ui.dp(10),ui.dp(2));isFocusable=true
+                            setOnClickListener {replyToId=msgId;replyToUser=username;updateReplyBanner();composer?.requestFocus()}
+                        },
+                        LinearLayout.LayoutParams(-2,-2),
+                    )
+                }
+                if(m.y("can_delete")){
+                    foot.addView(
+                        gText("Apagar",10.5f,ui.muted,medium=true).apply {
+                            setPadding(ui.dp(4),ui.dp(2),0,ui.dp(2));isFocusable=true
+                            setOnClickListener {confirm("Apagar esta mensagem?"){mutate("/v1/clubs/$club/stages/$stage/messages/$msgId","DELETE")}}
+                        },
+                        LinearLayout.LayoutParams(-2,-2),
+                    )
                 }
 
                 if(idx<ordered.lastIndex){
@@ -2686,7 +2872,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                 }
             }else {
                 val message=ui.column().apply {
-                    tag="club-discussion-message:${m.n("id")}"
+                    tag="club-discussion-message:$msgId"
                     setPadding(ui.dp(12),ui.dp(10),ui.dp(12),ui.dp(10))
                     background=ui.outlined(cardBg,borderColor,0)
                 }
@@ -2696,35 +2882,54 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                 })
                 if(hasReply){
                     text(message,"↳ em resposta a @${replyTo.s("username")}",10,ui.accent).apply {maxLines=1;ellipsize=TextUtils.TruncateAt.END}
-                    val snippet=replyTo.s("body")
-                    if(snippet.isNotBlank())text(message,snippet,11,ui.muted).apply {maxLines=1;ellipsize=TextUtils.TruncateAt.END;layoutParams=LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(6)}}
+                    val snippet=if(replyHidden) "[Spoiler oculto]" else replyTo.s("body")
+                    if(snippet.isNotBlank())text(message,snippet,11,if(replyHidden) ui.accent else ui.muted).apply {maxLines=1;ellipsize=TextUtils.TruncateAt.END;layoutParams=LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(6)}}
                 }
                 val header=ui.row().apply {gravity=Gravity.CENTER_VERTICAL};message.addView(header,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(4)})
                 monogramBox(header,ClubFormatting.monogram(username,1),22,ui,10f,8)
                 text(header,"@$username",12,if(isMine)ui.accent else ui.text,bold=true).layoutParams=LinearLayout.LayoutParams(0,-2,1f)
                 text(header,if(sentMs>0)date(sentMs,"HH'h'mm") else "",10,ui.muted).apply {gravity=Gravity.END;layoutParams=LinearLayout.LayoutParams(-2,-2)}
-                text(message,m.s("body"),14,ui.text).apply {
-                    tag="club-message:${m.n("id")}"
-                    setLineSpacing(0f,1.18f)
-                    if(m.y("can_delete"))setOnLongClickListener {confirm("Apagar esta mensagem?"){mutate("/v1/clubs/$club/stages/$stage/messages/${m.n("id")}","DELETE")};true}
-                }
-                if(stageInfo.y("is_open") || m.y("can_delete")){
-                    val footer=ui.row().apply {gravity=Gravity.END};message.addView(footer,LinearLayout.LayoutParams(-1,-2).apply {topMargin=ui.dp(4)})
-                    if(stageInfo.y("is_open")){
-                        TextView(activity).apply {
-                            text="Responder";textSize=10f;setTextColor(ui.muted);typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
-                            setPadding(ui.dp(6),ui.dp(4),ui.dp(6),ui.dp(2));isFocusable=true
-                            setOnClickListener {replyToId=m.n("id");replyToUser=username;updateReplyBanner();composer?.requestFocus()}
-                            footer.addView(this,LinearLayout.LayoutParams(-2,-2))
-                        }
+                if(isWholeSpoiler && !isRevealed){
+                    TextView(activity).apply {
+                        text="⚠ Spoiler · tocar para revelar";textSize=12f;setTextColor(ui.accent)
+                        tag="club-message-spoiler:$msgId"
+                        setPadding(ui.dp(10),ui.dp(8),ui.dp(10),ui.dp(8))
+                        background=ui.outlined(alphaColor(ui.activeSurface,230),ui.accent,0)
+                        isFocusable=true
+                        setOnClickListener {revealedSpoilers.add(msgId);messageList?.let(::renderMessages)}
+                        message.addView(this,LinearLayout.LayoutParams(-1,-2))
                     }
-                    if(m.y("can_delete")){
-                        TextView(activity).apply {
-                            text="Apagar";textSize=10f;setTextColor(ui.muted);typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
-                            setPadding(ui.dp(10),ui.dp(4),ui.dp(2),ui.dp(2));isFocusable=true
-                            setOnClickListener {confirm("Apagar esta mensagem?"){mutate("/v1/clubs/$club/stages/$stage/messages/${m.n("id")}","DELETE")}}
-                            footer.addView(this,LinearLayout.LayoutParams(-2,-2))
+                }else {
+                    val (formattedBody,hasInline)=buildInlineSpoilerCharSequence(msgId,m.s("body")){messageList?.let(::renderMessages)}
+                    TextView(activity).apply {
+                        text=formattedBody;textSize=14f;setTextColor(ui.text)
+                        tag="club-message:$msgId"
+                        setLineSpacing(0f,1.18f)
+                        if(hasInline){
+                            movementMethod=android.text.method.LinkMovementMethod.getInstance()
+                            highlightColor=Color.TRANSPARENT
                         }
+                        if(m.y("can_delete"))setOnLongClickListener {confirm("Apagar esta mensagem?"){mutate("/v1/clubs/$club/stages/$stage/messages/$msgId","DELETE")};true}
+                        message.addView(this,LinearLayout.LayoutParams(-1,-2))
+                    }
+                }
+                val footer=ui.row().apply {gravity=Gravity.CENTER_VERTICAL};message.addView(footer,LinearLayout.LayoutParams(-1,-2).apply {topMargin=ui.dp(6)})
+                renderMessageReactionsRow(footer,m,stageInfo.y("is_open"),borderColor)
+                footer.addView(View(activity),LinearLayout.LayoutParams(0,1,1f))
+                if(stageInfo.y("is_open")){
+                    TextView(activity).apply {
+                        text="Responder";textSize=10f;setTextColor(ui.muted);typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+                        setPadding(ui.dp(6),ui.dp(4),ui.dp(6),ui.dp(2));isFocusable=true
+                        setOnClickListener {replyToId=msgId;replyToUser=username;updateReplyBanner();composer?.requestFocus()}
+                        footer.addView(this,LinearLayout.LayoutParams(-2,-2))
+                    }
+                }
+                if(m.y("can_delete")){
+                    TextView(activity).apply {
+                        text="Apagar";textSize=10f;setTextColor(ui.muted);typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+                        setPadding(ui.dp(10),ui.dp(4),ui.dp(2),ui.dp(2));isFocusable=true
+                        setOnClickListener {confirm("Apagar esta mensagem?"){mutate("/v1/clubs/$club/stages/$stage/messages/$msgId","DELETE")}}
+                        footer.addView(this,LinearLayout.LayoutParams(-2,-2))
                     }
                 }
             }

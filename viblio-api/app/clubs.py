@@ -4,13 +4,14 @@ from urllib.parse import urlencode
 from psycopg.types.json import Jsonb
 from datetime import datetime,timezone,timedelta
 from pathlib import Path
+from typing import Literal
 from fastapi import Depends,HTTPException,Query,Request
 from fastapi.responses import Response,StreamingResponse
 from starlette.concurrency import run_in_threadpool
 from starlette.background import BackgroundTask
 from .live import DiscussionEvents
 from .accounts import digest
-from pydantic import BaseModel,ConfigDict,Field,field_validator
+from pydantic import BaseModel,ConfigDict,Field,StrictBool,field_validator
 from PIL import Image
 from .personal_library import unpack,MAX_PACKED,read_image_bytes
 DISCUSSION_HEARTBEAT=15
@@ -53,11 +54,30 @@ class Stage(Input):
 class Message(Input):
     body:str=Field(min_length=1,max_length=2000)
     reply_to_id:int|None=Field(default=None,ge=1,strict=True)
+    has_spoiler:StrictBool=False
     @field_validator('body')
     @classmethod
     def trim(cls,v):
         if not v.strip():raise ValueError('Escreva uma mensagem.')
         return v.strip()
+class MessageReaction(Input):
+    reaction:Literal['clap','fire','heart','book']
+
+def _message_reactions(db,message_ids,viewer_id):
+    if not message_ids:return {}
+    rows=db.execute('''SELECT message_id,reaction,count(*) n,bool_or(user_id=%s) mine
+        FROM public.viblio_club_message_reactions
+        WHERE message_id=ANY(%s::bigint[])
+        GROUP BY message_id,reaction''',(viewer_id,list(message_ids))).fetchall()
+    out={}
+    for r in rows:
+        mid=int(r['message_id'])
+        entry=out.setdefault(mid,dict(counts={},mine=None,total=0))
+        c=int(r['n'])
+        entry['counts'][r['reaction']]=c
+        entry['total']+=c
+        if r['mine']:entry['mine']=r['reaction']
+    return out
 def catalog(b):return str(b['catalogSource'])+':'+str(b['catalogId']) if b.get('catalogSource') and b.get('catalogId') else None
 
 def mark_stage_read(db,stage_id,user_id,message_id):
@@ -431,16 +451,32 @@ def mount_clubs(app,connect,storage,current):
         with connect() as db:
             r,role=discussion(db,c,identifier,user['id'],lock=False)
             if not r['opened']:raise HTTPException(403,'A discussão ainda não abriu.')
-            rows=db.execute("""SELECT m.id,m.user_id,u.username,m.body,m.sent_at,
-                p.id reply_id,pu.username reply_username,p.body reply_body
+            rows=db.execute("""SELECT m.id,m.user_id,u.username,m.body,m.sent_at,m.has_spoiler,
+                p.id reply_id,pu.username reply_username,p.body reply_body,coalesce(p.has_spoiler,false) reply_has_spoiler
                 FROM public.viblio_club_messages m
                 JOIN public.viblio_users u ON u.id=m.user_id
                 LEFT JOIN public.viblio_club_messages p ON p.id=m.reply_to_id AND p.stage_id=m.stage_id
                 LEFT JOIN public.viblio_users pu ON pu.id=p.user_id
                 WHERE m.stage_id=%s AND (%s::bigint IS NULL OR m.id<%s)
                 ORDER BY m.id DESC LIMIT 41""",(identifier,before,before)).fetchall()
+            page_rows=rows[:40]
+            rx_map=_message_reactions(db,[int(row['id']) for row in page_rows],user['id'])
             if before is None and rows:mark_stage_read(db,identifier,user['id'],rows[0]['id'])
-        return dict(stage=dict(id=str(identifier),page_limit=r['page_limit'],discuss_at=r['discuss_at'],is_open=r['opened']),items=[dict(id=row['id'],user_id=str(row['user_id']),username=row['username'],body=row['body'],sent_at=row['sent_at'],reply_to=dict(id=row['reply_id'],username=row['reply_username'],body=row['reply_body'][:120]) if row['reply_id'] else None,can_delete=row['user_id']==user['id'] or role['role']=='admin') for row in rows[:40]],next_cursor=rows[39]['id'] if len(rows)>40 else None)
+        def _reply_obj(row):
+            if not row['reply_id']:return None
+            hidden=bool(row['reply_has_spoiler'])
+            return dict(id=row['reply_id'],username=row['reply_username'],body='' if hidden else row['reply_body'][:120],has_spoiler=hidden)
+        return dict(
+            stage=dict(id=str(identifier),page_limit=r['page_limit'],discuss_at=r['discuss_at'],is_open=r['opened']),
+            items=[dict(
+                id=row['id'],user_id=str(row['user_id']),username=row['username'],body=row['body'],sent_at=row['sent_at'],
+                has_spoiler=bool(row['has_spoiler']),
+                reactions=rx_map.get(int(row['id']),dict(counts={},mine=None,total=0)),
+                reply_to=_reply_obj(row),
+                can_delete=row['user_id']==user['id'] or role['role']=='admin',
+            ) for row in page_rows],
+            next_cursor=rows[39]['id'] if len(rows)>40 else None,
+        )
     @app.post('/v1/clubs/{c}/stages/{identifier}/messages')
     def post(c:uuid.UUID,identifier:uuid.UUID,body:Message,user=Depends(current)):
         with connect() as db:
@@ -448,10 +484,35 @@ def mount_clubs(app,connect,storage,current):
             if not r['opened']:raise HTTPException(403,'A discussão ainda não abriu.')
             if db.execute('SELECT count(*) n FROM public.viblio_club_messages m JOIN public.viblio_club_stages s ON s.id=m.stage_id JOIN public.viblio_club_rounds r ON r.id=s.round_id WHERE r.club_id=%s',(c,)).fetchone()['n']>=10000:raise HTTPException(409,'Limite de mensagens deste clube atingido.')
             if body.reply_to_id is not None and not db.execute('SELECT 1 FROM public.viblio_club_messages WHERE id=%s AND stage_id=%s',(body.reply_to_id,identifier)).fetchone():raise HTTPException(422,'Mensagem respondida não encontrada nesta etapa.')
-            created=db.execute('INSERT INTO public.viblio_club_messages(stage_id,user_id,body,reply_to_id) VALUES (%s,%s,%s,%s) RETURNING id',(identifier,user['id'],body.body,body.reply_to_id)).fetchone()
+            created=db.execute('INSERT INTO public.viblio_club_messages(stage_id,user_id,body,reply_to_id,has_spoiler) VALUES (%s,%s,%s,%s,%s) RETURNING id',(identifier,user['id'],body.body,body.reply_to_id,body.has_spoiler)).fetchone()
             mark_stage_read(db,identifier,user['id'],created['id'])
         events.publish(c,identifier)
         return dict(ok=True,id=created['id'])
+    @app.put('/v1/clubs/{c}/stages/{identifier}/messages/{message}/reaction')
+    def set_message_reaction(c:uuid.UUID,identifier:uuid.UUID,message:int,body:MessageReaction,user=Depends(current)):
+        if not 1<=message<2**63:raise HTTPException(422,'Mensagem inválida.')
+        with connect() as db:
+            r,_=discussion(db,c,identifier,user['id'])
+            if not r['opened']:raise HTTPException(403,'A discussão ainda não abriu.')
+            if not db.execute('SELECT 1 FROM public.viblio_club_messages WHERE id=%s AND stage_id=%s',(message,identifier)).fetchone():
+                raise HTTPException(404,'Mensagem não encontrada.')
+            db.execute('''INSERT INTO public.viblio_club_message_reactions(message_id,user_id,reaction)
+                VALUES (%s,%s,%s) ON CONFLICT(message_id,user_id) DO UPDATE SET reaction=EXCLUDED.reaction,created_at=now()''',(message,user['id'],body.reaction))
+            rx=_message_reactions(db,[message],user['id']).get(message,dict(counts={},mine=None,total=0))
+        events.publish(c,identifier)
+        return dict(ok=True,message_id=message,reactions=rx)
+    @app.delete('/v1/clubs/{c}/stages/{identifier}/messages/{message}/reaction')
+    def clear_message_reaction(c:uuid.UUID,identifier:uuid.UUID,message:int,user=Depends(current)):
+        if not 1<=message<2**63:raise HTTPException(422,'Mensagem inválida.')
+        with connect() as db:
+            r,_=discussion(db,c,identifier,user['id'])
+            if not r['opened']:raise HTTPException(403,'A discussão ainda não abriu.')
+            if not db.execute('SELECT 1 FROM public.viblio_club_messages WHERE id=%s AND stage_id=%s',(message,identifier)).fetchone():
+                raise HTTPException(404,'Mensagem não encontrada.')
+            db.execute('DELETE FROM public.viblio_club_message_reactions WHERE message_id=%s AND user_id=%s',(message,user['id']))
+            rx=_message_reactions(db,[message],user['id']).get(message,dict(counts={},mine=None,total=0))
+        events.publish(c,identifier)
+        return dict(ok=True,message_id=message,reactions=rx)
     @app.delete('/v1/clubs/{c}/stages/{identifier}/messages/{message}')
     def delete_message(c:uuid.UUID,identifier:uuid.UUID,message:int,user=Depends(current)):
         if not 1<=message<2**63:raise HTTPException(422,'Mensagem inválida.')

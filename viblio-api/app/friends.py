@@ -1,8 +1,11 @@
 """Accepted friends receive an allowlisted, read-only projection, never a snapshot."""
 import base64
 import io
+import json
+import math
 import re
 import threading
+import unicodedata
 import uuid
 from collections import OrderedDict
 from pathlib import Path
@@ -22,6 +25,42 @@ class FriendRequest(BaseModel):
 def pair(a,b):return tuple(sorted((a,b)))
 def visible(book,collections):
     return not book.get('archived',False) and not collections.get(book.get('collectionId'),{}).get('archived',False)
+def _norm_text(value):
+    decomposed=unicodedata.normalize('NFKD',str(value or ''))
+    stripped=''.join(ch for ch in decomposed if not unicodedata.combining(ch))
+    return re.sub(r'\s+',' ',stripped).strip().casefold()
+def _parse_id_list(raw):
+    if isinstance(raw,list):items=raw
+    elif isinstance(raw,str) and raw.strip():
+        try:items=json.loads(raw)
+        except (ValueError,TypeError):return []
+    else:return []
+    if not isinstance(items,list):return []
+    return [x for x in items if isinstance(x,str) and 1<=len(x)<=200]
+def _manual_order_positions(appearance,kind):
+    if not isinstance(appearance,dict):return {}
+    if kind=='all':
+        order=_parse_id_list(appearance.get('SHELF_MANUAL_ORDER:all'))
+        if not order:
+            order=[]
+            for sub in ('book','manga','comic'):
+                order.extend(_parse_id_list(appearance.get(f'SHELF_MANUAL_ORDER:{sub}')))
+    else:
+        order=_parse_id_list(appearance.get(f'SHELF_MANUAL_ORDER:{kind}'))
+        if not order:
+            order=_parse_id_list(appearance.get('SHELF_MANUAL_ORDER:all'))
+    pos={}
+    for item_id in order:
+        if item_id not in pos:pos[item_id]=len(pos)
+    return pos
+def _safe_rating(book):
+    val=book.get('rating')
+    if type(val) in (int,float) and math.isfinite(val) and 0<=val<=5:return float(val)
+    return None
+def _book_complete(book):
+    return bool(book.get('readFinished',False)) if not book.get('pagesKnown',True) else bool(book.get('totalPages') and book.get('currentPage',0)>=book['totalPages'])
+def _book_reading(book):
+    return not _book_complete(book) and (book.get('currentPage') or 0)>0
 def cover_path(owner,book,revision):
     art=book.get('coverData')
     has_cover=bool(art) and not (isinstance(art,dict) and art.get('_cover_hash')=='e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')
@@ -29,10 +68,12 @@ def cover_path(owner,book,revision):
 def project(book,owner,revision,collection=False):
     fields={'id':200,'title':500,'author':200,'publisher':200,'genre':100,'saga':200,'collectionId':200}
     result={k:str(book.get(k) or '')[:size] for k,size in fields.items()}
+    fmt=book.get('bookFormat','physical')
     result.update(kind=book.get('kind','book'),item_type='collection' if collection else 'book',
+                  book_format=fmt if fmt in ('physical','ebook') else 'physical',
                   cover=cover_path(owner,book,revision),sequence=book.get('sequenceNumber'),
                   pages=book.get('totalPages') if book.get('pagesKnown',True) else None,
-                  page=book.get('currentPage',0),complete=book.get('readFinished',False) if not book.get('pagesKnown',True) else bool(book.get('totalPages') and book.get('currentPage',0)>=book['totalPages']))
+                  page=book.get('currentPage',0),complete=_book_complete(book))
     return result
 
 def mount_friends(app,connect,storage,current):
@@ -110,7 +151,7 @@ def mount_friends(app,connect,storage,current):
                 collection_id:str=Query('',max_length=200),cursor:int=Query(0,ge=0,le=10000),revision:int|None=Query(None,ge=1),user=Depends(current)):
         with connect() as db:
             friend=allowed(db,user['id'],other)
-            row=db.execute("SELECT revision,snapshot->'library'->'books' books,snapshot->'library'->'collections' collections FROM public.viblio_library_bases WHERE user_id=%s ORDER BY revision DESC LIMIT 1",(other,)).fetchone()
+            row=db.execute("SELECT revision,snapshot->'library'->'books' books,snapshot->'library'->'collections' collections,snapshot->'appearance' appearance FROM public.viblio_library_bases WHERE user_id=%s ORDER BY revision DESC LIMIT 1",(other,)).fetchone()
             if not row:return dict(friend=friend,revision=0,items=[],next_cursor=None,collection=None)
             if revision is not None and revision!=row['revision']:raise HTTPException(409,'A estante mudou. Atualize antes de continuar.')
             collections={c['id']:c for c in row['collections']};books=[b for b in row['books'] if visible(b,collections)]
@@ -130,11 +171,94 @@ def mount_friends(app,connect,storage,current):
                     item=project(collection,other,row['revision'],True)
                     if primary and (primary_cover:=cover_path(other,primary,row['revision'])):item['cover']=primary_cover
                     item['volumes']=len(volumes);matches.append(item)
-            matches=[b for b in matches if (kind=='all' or b['kind']==kind) and q.casefold() in (b['title']+' '+b['author']).casefold()]
-            matches.sort(key=lambda b:((b.get('sequence') or 0) if collection_id else 0,b['title'].casefold(),b['id']))
+            q_norm=_norm_text(q)
+            matches=[b for b in matches if (kind=='all' or b['kind']==kind) and (not q_norm or q_norm in _norm_text(b['title']+' '+b['author']))]
+            if collection_id:
+                matches.sort(key=lambda b:((b.get('sequence') or 0),_norm_text(b['title']),b['id']))
+            else:
+                positions=_manual_order_positions(row['appearance'],kind)
+                matches.sort(key=lambda b:(0 if b['id'] in positions else 1,positions.get(b['id'],0),_norm_text(b['title']),b['id']))
             page=matches[cursor:cursor+40]
             return dict(friend=friend,revision=row['revision'],items=page,next_cursor=cursor+40 if len(matches)>cursor+40 else None,
                         collection=dict(id=target['id'],title=str(target['title'])[:500]) if target else None)
+    @app.get('/v1/friends/{other}/compare')
+    def compare(other:uuid.UUID,user=Depends(current)):
+        with connect() as db:
+            friend=allowed(db,user['id'],other)
+            own_row=db.execute("SELECT revision,snapshot->'library'->'books' books,snapshot->'library'->'collections' collections FROM public.viblio_library_bases WHERE user_id=%s ORDER BY revision DESC LIMIT 1",(user['id'],)).fetchone()
+            friend_row=db.execute("SELECT revision,snapshot->'library'->'books' books,snapshot->'library'->'collections' collections FROM public.viblio_library_bases WHERE user_id=%s ORDER BY revision DESC LIMIT 1",(other,)).fetchone()
+        def _visible_books(r):
+            if not r:return []
+            colls={c['id']:c for c in (r['collections'] or []) if isinstance(c,dict) and 'id' in c}
+            return [b for b in (r['books'] or []) if isinstance(b,dict) and visible(b,colls)]
+        own_books=_visible_books(own_row)
+        friend_books=_visible_books(friend_row)
+        friend_rev=friend_row['revision'] if friend_row else 0
+        own_by_pair={}
+        own_by_title={}
+        for b in own_books:
+            t=_norm_text(b.get('title'))
+            if not t:continue
+            a=_norm_text(b.get('author'))
+            own_by_pair.setdefault((t,a),b)
+            own_by_title.setdefault(t,b)
+        common=[]
+        seen_keys=set()
+        both_rated_own=[]
+        both_rated_friend=[]
+        for fb in friend_books:
+            t=_norm_text(fb.get('title'))
+            if not t:continue
+            a=_norm_text(fb.get('author'))
+            ob=own_by_pair.get((t,a)) if a else None
+            if ob is None:
+                cand=own_by_title.get(t)
+                if cand is not None and (not a or not _norm_text(cand.get('author'))):ob=cand
+            if ob is None:continue
+            dedup=(t,a or _norm_text(ob.get('author')))
+            if dedup in seen_keys:continue
+            seen_keys.add(dedup)
+            o_rat=_safe_rating(ob);f_rat=_safe_rating(fb)
+            if o_rat is not None and f_rat is not None:
+                both_rated_own.append(o_rat);both_rated_friend.append(f_rat)
+            together=_book_reading(ob) and _book_reading(fb)
+            proj=project(fb,other,friend_rev)
+            common.append(dict(
+                id=proj['id'],title=proj['title'],author=proj['author'],genre=proj['genre'],
+                cover=proj['cover'],pages=proj['pages'],reading_together=together,
+                own=dict(page=ob.get('currentPage',0),pages=ob.get('totalPages') if ob.get('pagesKnown',True) else None,complete=_book_complete(ob),rating=o_rat),
+                friend=dict(page=fb.get('currentPage',0),pages=fb.get('totalPages') if fb.get('pagesKnown',True) else None,complete=_book_complete(fb),rating=f_rat),
+            ))
+        common.sort(key=lambda x:(0 if x['reading_together'] else 1,0 if (x['own']['rating'] is not None and x['friend']['rating'] is not None) else 1,0 if (x['own']['complete'] and x['friend']['complete']) else 1,_norm_text(x['title'])))
+        def _count_field(items,key):
+            counts={};display={}
+            for b in items:
+                raw=str(b.get(key) or '').strip()
+                k=_norm_text(raw)
+                if not k:continue
+                counts[k]=counts.get(k,0)+1
+                display.setdefault(k,raw[:120])
+            return counts,display
+        oa_cnt,oa_disp=_count_field(own_books,'author')
+        fa_cnt,fa_disp=_count_field(friend_books,'author')
+        shared_authors=[dict(author=fa_disp.get(k) or oa_disp[k],own_count=oa_cnt[k],friend_count=fa_cnt[k]) for k in (oa_cnt.keys() & fa_cnt.keys())]
+        shared_authors.sort(key=lambda x:(-min(x['own_count'],x['friend_count']),-(x['own_count']+x['friend_count']),_norm_text(x['author'])))
+        og_cnt,og_disp=_count_field(own_books,'genre')
+        fg_cnt,fg_disp=_count_field(friend_books,'genre')
+        shared_genres=[fg_disp.get(k) or og_disp[k] for k in sorted(og_cnt.keys() & fg_cnt.keys(),key=lambda k:(-(og_cnt[k]+fg_cnt[k]),k))[:3]]
+        rating_summary=dict(
+            both_rated_count=len(both_rated_own),
+            own_avg=round(sum(both_rated_own)/len(both_rated_own),2) if both_rated_own else None,
+            friend_avg=round(sum(both_rated_friend)/len(both_rated_friend),2) if both_rated_friend else None,
+        )
+        return dict(
+            friend=friend,
+            totals=dict(own_books=len(own_books),friend_books=len(friend_books),common_count=len(common)),
+            rating_summary=rating_summary,
+            common_authors=shared_authors[:4],
+            common_genres=shared_genres,
+            common_books=common[:200],
+        )
     def _single_flight_lru(maxsize):
         store = OrderedDict()
         guard = threading.Lock()

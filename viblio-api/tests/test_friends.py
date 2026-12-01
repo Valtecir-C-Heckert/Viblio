@@ -154,3 +154,56 @@ def test_reading_goals_and_purchase_receipts_are_private(api):
     for path in ('/v1/friends','/v1/friends/'+b['user']['id']+'/library'):
         response=api.get(path,headers=headers(a));assert response.status_code==200
         assert 'PRIVATE GOAL' not in response.text and 'PRIVATE PURCHASE' not in response.text and 'SHELF_READING_GOAL' not in response.text
+
+
+def test_friend_shelf_respects_manual_order_and_book_format(api):
+    a,b,_=setup(api);s=snapshot()
+    s['library']['books']=[
+        dict(id='z1',title='Zebra',author='A',kind='book',bookFormat='ebook',totalPages=100,currentPage=0,coverData=''),
+        dict(id='a1',title='Árvore',author='B',kind='book',bookFormat='physical',totalPages=120,currentPage=0,coverData=''),
+        dict(id='m1',title='Meio',author='C',kind='book',bookFormat='physical',totalPages=150,currentPage=0,coverData=''),
+    ]
+    s['library']['currentBookId']='z1'
+    s['appearance']['SHELF_MANUAL_ORDER:book']='["m1","z1","a1"]'
+    s['appearance']['SHELF_MANUAL_DEFAULT:book']='true'
+    result(sync(api,b,s));accept(api,a,b)
+
+    res=api.get('/v1/friends/'+b['user']['id']+'/library?kind=book',headers=headers(a))
+    assert res.status_code==200,res.text
+    items=res.json()['items']
+    assert [i['id'] for i in items]==['m1','z1','a1']
+    assert items[1]['book_format']=='ebook' and items[0]['book_format']=='physical'
+    assert 'SHELF_MANUAL_ORDER' not in res.text and 'appearance' not in res.text
+
+    # Reject invalid bookFormat on sync
+    bad=copy.deepcopy(s);bad['library']['books'][0]['bookFormat']='audiobook'
+    assert sync(api,b,bad,base=1).status_code==422
+
+
+def test_friend_compare_returns_full_common_books_authors_and_ratings(api):
+    a,b,outsider=setup(api)
+    sa=snapshot();sa['library']['books']=[
+        dict(id='a1',title='O Nome do Vento',author='Patrick Rothfuss',genre='Fantasia',kind='book',totalPages=656,currentPage=656,rating=5.0,coverData=''),
+        dict(id='a2',title='O Colecionador',author='John Fowles',genre='Suspense',kind='book',totalPages=343,currentPage=130,coverData=''),
+        dict(id='a3',title='O Temor do Sábio',author='Patrick Rothfuss',genre='Fantasia',kind='book',totalPages=960,currentPage=0,coverData=''),
+        dict(id='a4',title='Exclusivo de A',author='Outro',genre='Ficção',kind='book',totalPages=200,currentPage=50,rating=3.0,notes='PRIVATE A',coverData=''),
+    ];sa['library']['currentBookId']='a2'
+    sb=snapshot();sb['library']['books']=[
+        dict(id='b1',title='O Nome do Vento',author='Patrick Rothfuss',genre='Fantasia',kind='book',totalPages=656,currentPage=656,rating=4.0,notes='PRIVATE B',coverData=art()),
+        dict(id='b2',title='O Colecionador',author='John Fowles',genre='Suspense',kind='book',totalPages=343,currentPage=200,coverData=''),
+        dict(id='b3',title='Exclusivo de B',author='Autor B',genre='Drama',kind='book',totalPages=300,currentPage=300,rating=1.5,coverData=''),
+    ];sb['library']['currentBookId']='b2'
+    result(sync(api,a,sa));result(sync(api,b,sb));accept(api,a,b)
+
+    assert api.get('/v1/friends/'+b['user']['id']+'/compare',headers=headers(outsider)).status_code==404
+    cmp=api.get('/v1/friends/'+b['user']['id']+'/compare',headers=headers(a))
+    assert cmp.status_code==200,cmp.text
+    body=cmp.json()
+    assert body['totals']=={'own_books':4,'friend_books':3,'common_count':2}
+    assert body['rating_summary']=={'both_rated_count':1,'own_avg':5.0,'friend_avg':4.0}
+    assert body['common_authors'][0]['author']=='Patrick Rothfuss'
+    assert body['common_books'][0]['title']=='O Colecionador' and body['common_books'][0]['reading_together'] is True
+    assert body['common_books'][1]['title']=='O Nome do Vento' and body['common_books'][1]['own']['rating']==5.0 and body['common_books'][1]['friend']['rating']==4.0
+    for forbidden in ('PRIVATE A','PRIVATE B','Exclusivo de B','1.5'):
+        assert forbidden not in cmp.text
+

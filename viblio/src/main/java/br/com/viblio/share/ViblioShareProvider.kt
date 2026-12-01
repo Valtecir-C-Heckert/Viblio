@@ -19,7 +19,7 @@ class ViblioShareProvider : ContentProvider() {
     companion object {
         const val AUTHORITY = "br.com.viblio.share"
         private const val SUBDIR = "wrapped"
-        private val SAFE_NAME = Regex("^[a-z0-9_-]{1,64}\\.(png|pdf)$")
+        private val SAFE_NAME = Regex("^[a-z0-9_-]{1,64}\\.(png|pdf|csv|json)$")
 
         fun directory(context: Context): File = File(context.cacheDir, SUBDIR).apply { mkdirs() }
 
@@ -62,7 +62,12 @@ class ViblioShareProvider : ContentProvider() {
 
     override fun getType(uri: Uri): String {
         val name = uri.pathSegments.singleOrNull().orEmpty()
-        return if (name.endsWith(".pdf")) "application/pdf" else "image/png"
+        return when {
+            name.endsWith(".pdf") -> "application/pdf"
+            name.endsWith(".csv") -> "text/csv"
+            name.endsWith(".json") -> "application/json"
+            else -> "image/png"
+        }
     }
 
     override fun query(

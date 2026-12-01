@@ -76,7 +76,8 @@ class FriendsPanel(private val activity:Activity,private val baseUi:DisplayUi,pr
     private var readingBookId=""
     private var readingCover="";private var readingResolved=false;private var readingCursor:String?=null;private var readingPages=0
     private val handler=Handler(Looper.getMainLooper());private val worker=Executors.newSingleThreadExecutor()
-    private var requestConnection:AccountConnection?=null;private var refreshConnection:AccountConnection?=null
+    private var requestConnection:AccountConnection?=null;private var refreshConnection:AccountConnection?=null;private var compareConnection:AccountConnection?=null
+    private var compareData:JsonObject?=null;private var compareFriendId:String="";private var compareLoading:Boolean=false;private var compareEpoch:Int=0
     private var client:AccountApi?=null;private var clientIdentity="";private var images:FriendCoverLoader?=null
     private fun coverLoader():FriendCoverLoader? = sharedImages?.invoke() ?: images
     private var identity="";private var active=false;private var closed=false;private var generation=0
@@ -102,20 +103,42 @@ class FriendsPanel(private val activity:Activity,private val baseUi:DisplayUi,pr
     private fun encode(value:String)=URLEncoder.encode(value,"UTF-8")
     fun save(out:Bundle){out.putInt("friends.columns",columns);out.putString("friends.selected",friend);out.putString("friends.kind",kind);out.putString("friends.collection",collection);out.putString("friends.query",query);out.putBoolean("friends.commonOnly",commonOnly)}
     fun restore(state:Bundle?){columns=(state?.getInt("friends.columns",3) ?: 3).coerceIn(2,6);friend=state?.getString("friends.selected")?.let(::uuid);kind=state?.getString("friends.kind").takeIf {it in listOf("all","book","manga","comic")} ?: "all";collection=state?.getString("friends.collection").orEmpty().take(200);query=state?.getString("friends.query").orEmpty().take(80);commonOnly=state?.getBoolean("friends.commonOnly",false)==true}
-    fun hide(resetSelection:Boolean=false){infoDialog?.dismiss();infoDialog=null;if(resetSelection){friend=null;collection="";kind="all";query="";commonOnly=false};active=false;requestConnection?.cancel();requestConnection=null;refreshConnection?.cancel();refreshConnection=null;refreshing=false;refreshEpoch=-1;refreshScheduled=false;refreshDelay=30000L;colorRedrawScheduled=false;shelfGrid=null;readingBookId="";readingCover="";readingResolved=false;readingCursor=null;readingPages=0;generation++;busy=false;loaded=false;scheduled=false;refreshWanted=false;client?.cancel();if(sharedImages!=null)sharedImages.invoke()?.detach() else images?.detach();items.clear();requests=emptyList();friendName="";collectionName="";focusedInput=null;error="";handler.removeCallbacksAndMessages(null)}
+    fun hide(resetSelection:Boolean=false){infoDialog?.dismiss();infoDialog=null;if(resetSelection){friend=null;collection="";kind="all";query="";commonOnly=false};active=false;requestConnection?.cancel();requestConnection=null;refreshConnection?.cancel();refreshConnection=null;compareConnection?.cancel();compareConnection=null;compareLoading=false;compareEpoch++;if(resetSelection){compareData=null;compareFriendId=""};refreshing=false;refreshEpoch=-1;refreshScheduled=false;refreshDelay=30000L;colorRedrawScheduled=false;shelfGrid=null;readingBookId="";readingCover="";readingResolved=false;readingCursor=null;readingPages=0;generation++;busy=false;loaded=false;scheduled=false;refreshWanted=false;client?.cancel();if(sharedImages!=null)sharedImages.invoke()?.detach() else images?.detach();items.clear();requests=emptyList();friendName="";collectionName="";focusedInput=null;error="";handler.removeCallbacksAndMessages(null)}
     fun close(){hide();closed=true;friendColors.clear();identity="";images?.close();images=null;client?.close();client=null;clientIdentity="";worker.shutdownNow()}
     fun back():Boolean {
         if(friend==null)return false
         focusedInput=null
-        if(collection.isNotBlank()){collection="";collectionName=""}else {friend=null;friendName="";kind="all";query="";commonOnly=false;readingCover="";readingResolved=false;readingCursor=null;readingPages=0}
+        if(collection.isNotBlank()){collection="";collectionName=""}else {friend=null;friendName="";kind="all";query="";commonOnly=false;compareData=null;compareFriendId="";readingCover="";readingResolved=false;readingCursor=null;readingPages=0}
         reset();changed();return true
     }
     fun openFriend(id:String,name:String){
         val valid=uuid(id) ?: return
-        focusedInput=null;friend=valid;friendName=name.take(32);readingCover="";readingBookId="";readingResolved=false;readingCursor=null;readingPages=0;collection="";kind="all";query="";commonOnly=false
+        focusedInput=null;friend=valid;friendName=name.take(32);readingCover="";readingBookId="";readingResolved=false;readingCursor=null;readingPages=0;collection="";kind="all";query="";commonOnly=false;compareData=null;compareFriendId=""
         reset()
     }
-    private fun reset(preserve:Boolean=false){generation++;requestConnection?.cancel();requestConnection=null;refreshConnection?.cancel();refreshConnection=null;busy=false;refreshWanted=false;refreshing=false;refreshEpoch=-1;loaded=false;error="";conflictRetried=false;if(!preserve){items.clear();requests=emptyList()};cursor=null;libraryCursor=null;revision=0;if(sharedImages==null && images==null){val api=client;images=api?.let {FriendCoverLoader(it::thumbnail)}}}
+    private fun loadCompare(){
+        val selected=friend ?: return;val api=client ?: return
+        if(compareLoading && compareFriendId==selected) return
+        compareConnection?.cancel()
+        val conn=AccountConnection();compareConnection=conn
+        val epoch=++compareEpoch;val profile=identity
+        compareLoading=true;compareFriendId=selected
+        worker.execute {
+            val res=runCatching {SocialRequests.call(api,"/v1/friends/$selected/compare",connection=conn)}
+            handler.post {
+                if(closed || !active || epoch!=compareEpoch || friend!=selected || identity!=profile || ownIdentity()!=profile) return@post
+                compareConnection=null;compareLoading=false
+                res.onSuccess {payload->
+                    compareData=payload;compareFriendId=selected
+                    changed()
+                }.onFailure {
+                    // Graceful fallback to local matches if server is older or transiently unreachable
+                    changed()
+                }
+            }
+        }
+    }
+    private fun reset(preserve:Boolean=false){generation++;requestConnection?.cancel();requestConnection=null;refreshConnection?.cancel();refreshConnection=null;compareConnection?.cancel();compareConnection=null;compareLoading=false;compareEpoch++;busy=false;refreshWanted=false;refreshing=false;refreshEpoch=-1;loaded=false;error="";conflictRetried=false;if(!preserve){items.clear();requests=emptyList()};cursor=null;libraryCursor=null;revision=0;if(sharedImages==null && images==null){val api=client;images=api?.let {FriendCoverLoader(it::thumbnail)}}}
     private fun later(){if(scheduled || busy || closed || !active)return;scheduled=true;handler.post {scheduled=false;if(active && !loaded && !busy)load()}}
     private fun failure(error:Throwable,path:String,method:String):String {
         if(error is AccountFailure && error.code==404 && path.substringBefore('?')=="/v1/friends" && method=="GET")return "Atualize a API do servidor para habilitar Amigos."
@@ -279,9 +302,11 @@ class FriendsPanel(private val activity:Activity,private val baseUi:DisplayUi,pr
             if(collection.isBlank() && ownBooks!=null){
                 val filterRow=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
                 parent.addView(filterRow,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(10)})
+                val cmpForFriend=compareData?.takeIf {compareFriendId==friend}
+                val commonCount=cmpForFriend?.getAsJsonObject("totals")?.get("common_count")?.takeUnless {it.isJsonNull}?.runCatching {asInt}?.getOrNull() ?: commonMatches.size
                 val commonBtn=TextView(activity).apply {
                     tag="friend-common-filter";isSelected=commonOnly;isFocusable=true
-                    text="Em comum (${commonMatches.size})"
+                    text="Em comum ($commonCount)"
                     textSize=11f;gravity=Gravity.CENTER;includeFontPadding=false
                     setTextColor(if(commonOnly)ui.accent else ui.muted)
                     typeface=Typeface.create(if(commonOnly)"sans-serif-medium" else "sans-serif",Typeface.NORMAL)
@@ -291,7 +316,11 @@ class FriendsPanel(private val activity:Activity,private val baseUi:DisplayUi,pr
                         16,
                         if(commonOnly) ui.tint(ui.accent,120) else ui.galleryHairline(115),
                     ) else ui.outlined(if(commonOnly)ui.activeSurface else ui.surface,if(commonOnly)ui.accent else ui.lineColor,0)
-                    setOnClickListener {commonOnly=!commonOnly;changed()}
+                    setOnClickListener {
+                        commonOnly=!commonOnly
+                        if(commonOnly && (compareData==null || compareFriendId!=friend)) loadCompare()
+                        changed()
+                    }
                 }
                 filterRow.addView(commonBtn,LinearLayout.LayoutParams(-2,-2))
             }
@@ -401,8 +430,138 @@ class FriendsPanel(private val activity:Activity,private val baseUi:DisplayUi,pr
             if(loaded && !busy && error.isBlank() && items.isEmpty())ui.label(rows,"Nenhum amigo.",14,ui.muted)
         }else if(commonOnly && collection.isBlank()){
             shelfGrid=null
-            if(commonMatches.isEmpty()){
-                if(loaded && !busy && error.isBlank()) ui.label(rows,"Nenhum livro em comum nos itens carregados.",14,ui.muted)
+            val cmp=compareData?.takeIf {compareFriendId==friend}
+            if(cmp==null && !compareLoading && friend!=null) loadCompare()
+            if(cmp!=null){
+                val totals=cmp.getAsJsonObject("totals")
+                val commonCnt=totals?.get("common_count")?.takeUnless {it.isJsonNull}?.runCatching {asInt}?.getOrDefault(0) ?: 0
+                val ownTotal=totals?.get("own_books")?.takeUnless {it.isJsonNull}?.runCatching {asInt}?.getOrDefault(0) ?: 0
+                val friendTotal=totals?.get("friend_books")?.takeUnless {it.isJsonNull}?.runCatching {asInt}?.getOrDefault(0) ?: 0
+                val rSum=cmp.getAsJsonObject("rating_summary")
+                val bothRated=rSum?.get("both_rated_count")?.takeUnless {it.isJsonNull}?.runCatching {asInt}?.getOrDefault(0) ?: 0
+                val ownAvg=rSum?.get("own_avg")?.takeUnless {it.isJsonNull}?.runCatching {asDouble}?.getOrNull()
+                val friendAvg=rSum?.get("friend_avg")?.takeUnless {it.isJsonNull}?.runCatching {asDouble}?.getOrNull()
+                val hairline=ui.galleryHairline(105)
+
+                // Editorial 3-column summary strip
+                rows.addView(View(activity).apply {setBackgroundColor(hairline)},LinearLayout.LayoutParams(-1,1))
+                val strip=ui.row().apply {gravity=Gravity.CENTER_VERTICAL;setPadding(0,ui.dp(10),0,ui.dp(10))}
+                rows.addView(strip,LinearLayout.LayoutParams(-1,-2))
+                fun statCol(value:String,caption:String,accented:Boolean=false){
+                    val col=ui.column().apply {gravity=Gravity.CENTER_HORIZONTAL}
+                    col.addView(gText(value,19f,if(accented) ui.accent else ui.text,serif=true).apply {fontFeatureSettings="tnum"},LinearLayout.LayoutParams(-2,-2))
+                    col.addView(gText(caption,9.5f,ui.muted).apply {letterSpacing=0.06f;maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END},LinearLayout.LayoutParams(-2,-2).apply {topMargin=ui.dp(2)})
+                    strip.addView(col,LinearLayout.LayoutParams(0,-2,1f))
+                }
+                statCol("$commonCnt","EM COMUM",accented=true)
+                strip.addView(View(activity).apply {setBackgroundColor(hairline)},LinearLayout.LayoutParams(1,ui.dp(28)))
+                if(bothRated>0 && ownAvg!=null && friendAvg!=null){
+                    statCol("★ ${FeedGrouping.formatRating(ownAvg)}","SUA MÉDIA")
+                    strip.addView(View(activity).apply {setBackgroundColor(hairline)},LinearLayout.LayoutParams(1,ui.dp(28)))
+                    statCol("★ ${FeedGrouping.formatRating(friendAvg)}","@${friendName.take(12).uppercase()}")
+                }else {
+                    statCol("$ownTotal","SEUS LIVROS")
+                    strip.addView(View(activity).apply {setBackgroundColor(hairline)},LinearLayout.LayoutParams(1,ui.dp(28)))
+                    statCol("$friendTotal","@${friendName.take(12).uppercase()}")
+                }
+                rows.addView(View(activity).apply {setBackgroundColor(hairline)},LinearLayout.LayoutParams(-1,1).apply {bottomMargin=ui.dp(12)})
+
+                // Shared authors row
+                val authors=array(cmp,"common_authors",4)
+                if(authors.isNotEmpty()){
+                    rows.addView(gText("AUTORES EM COMUM",9.5f,ui.muted,medium=true).apply {letterSpacing=0.10f},LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(6)})
+                    val authScroll=HorizontalScrollView(activity).apply {isHorizontalScrollBarEnabled=false}
+                    val authRow=ui.row()
+                    authScroll.addView(authRow)
+                    rows.addView(authScroll,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(14)})
+                    authors.forEachIndexed {aIdx,aObj->
+                        val aName=aObj.str("author")
+                        val aOwn=aObj.get("own_count")?.takeUnless {it.isJsonNull}?.runCatching {asInt}?.getOrDefault(0) ?: 0
+                        val aFr=aObj.get("friend_count")?.takeUnless {it.isJsonNull}?.runCatching {asInt}?.getOrDefault(0) ?: 0
+                        authRow.addView(
+                            gText("$aName · $aOwn/$aFr",11f,ui.text).apply {
+                                fontFeatureSettings="tnum"
+                                setPadding(ui.dp(10),ui.dp(5),ui.dp(10),ui.dp(5))
+                                background=if(gallery) ui.pillShape(ui.gallerySurface(175),14,hairline) else ui.outlined(ui.surface,ui.lineColor,0)
+                            },
+                            LinearLayout.LayoutParams(-2,-2).apply {if(aIdx>0) marginStart=ui.dp(6)},
+                        )
+                    }
+                }
+
+                val cmpBooks=array(cmp,"common_books",200)
+                if(cmpBooks.isEmpty()){
+                    ui.label(rows,"Nenhum livro em comum.",14,ui.muted)
+                }else {
+                    cmpBooks.forEachIndexed {idx,entry->
+                        val title=entry.str("title").take(500)
+                        val author=entry.str("author").take(200)
+                        val pages=entry.get("pages")?.takeUnless {it.isJsonNull}?.asInt
+                        val together=entry.get("reading_together")?.takeUnless {it.isJsonNull}?.asBoolean==true
+                        val ownObj=entry.getAsJsonObject("own") ?: JsonObject()
+                        val friendObj=entry.getAsJsonObject("friend") ?: JsonObject()
+                        val ownSummary="Você: ${FriendCommonBooks.friendSummary(ownObj)}"
+                        val friendSummary="@${friendName.take(24)}: ${FriendCommonBooks.friendSummary(friendObj)}"
+                        val friendPage=friendObj.get("page")?.takeUnless {it.isJsonNull}?.asInt ?: 0
+                        val openInfo={
+                            if(infoDialog?.isShowing!=true){
+                                coverLoader()?.let {loader->
+                                    infoDialog=BookInfoDialog.show(activity,ui,BookInfoDialog.Info(title,author,"",entry.str("genre"),pages,page=friendPage,owner=friendName),
+                                        bind={img,_->loader.bind(img,entry.str("cover"))},onClose={if(infoDialog?.isShowing!=true)infoDialog=null})
+                                }
+                            }
+                        }
+                        if(gallery){
+                            val card=ui.row().apply {
+                                gravity=Gravity.CENTER_VERTICAL
+                                setPadding(0,if(idx==0) ui.dp(4) else ui.dp(12),0,ui.dp(12))
+                                isFocusable=true;tag="friend-common:${entry.str("id")}"
+                                contentDescription="$title. $ownSummary. $friendSummary"
+                                setOnClickListener {openInfo()}
+                            }
+                            rows.addView(card,LinearLayout.LayoutParams(-1,-2))
+                            val img=ImageView(activity).apply {
+                                setImageDrawable(ViblioBookMarkDrawable(ui.accent,android.graphics.Color.WHITE,scale=0.45f,backgroundColor=ui.activeSurface))
+                                scaleType=ImageView.ScaleType.CENTER_CROP
+                                background=ui.pillShape(ui.activeSurface,5);clipToOutline=true;elevation=ui.dp(4).toFloat()
+                                importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                            }
+                            card.addView(img,LinearLayout.LayoutParams(ui.dp(46),ui.dp(68)).apply {marginEnd=ui.dp(12)})
+                            coverLoader()?.bind(img,entry.str("cover"))
+                            val labels=ui.column()
+                            card.addView(labels,LinearLayout.LayoutParams(0,-2,1f))
+                            val titleLine=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
+                            labels.addView(titleLine,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(2)})
+                            titleLine.addView(gText(title,14f,ui.text,serif=true).apply {maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END},LinearLayout.LayoutParams(0,-2,1f))
+                            if(together){
+                                titleLine.addView(gText("Lendo juntos",9.5f,ui.accent,medium=true).apply {
+                                    setPadding(ui.dp(7),ui.dp(2),ui.dp(7),ui.dp(2))
+                                    background=ui.pillShape(ui.tint(ui.accent,32),10,ui.tint(ui.accent,110))
+                                },LinearLayout.LayoutParams(-2,-2).apply {marginStart=ui.dp(6)})
+                            }
+                            if(author.isNotBlank()) labels.addView(gText(author,11.5f,ui.muted).apply {maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END},LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(4)})
+                            labels.addView(gText(ownSummary,11.5f,ui.accent,medium=true).apply {maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END},LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(2)})
+                            labels.addView(gText(friendSummary,11.5f,ui.muted).apply {maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END},LinearLayout.LayoutParams(-1,-2))
+                            if(idx<cmpBooks.lastIndex) rows.addView(View(activity).apply {setBackgroundColor(hairline)},LinearLayout.LayoutParams(-1,1))
+                        }else {
+                            val card=ui.row().apply {
+                                background=ui.outlined();setPadding(ui.dp(12),ui.dp(12),ui.dp(12),ui.dp(12))
+                                isFocusable=true;tag="friend-common:${entry.str("id")}"
+                                contentDescription="$title. $ownSummary. $friendSummary"
+                                setOnClickListener {openInfo()}
+                            }
+                            rows.addView(card,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(10)})
+                            cover(card,entry.str("cover"),46,66)
+                            val labels=ui.column();card.addView(labels,LinearLayout.LayoutParams(0,-2,1f))
+                            ui.label(labels,if(together)"$title · Lendo juntos" else title,15,bold=true).apply {maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END}
+                            if(author.isNotBlank()) ui.label(labels,author,12,ui.muted).apply {maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
+                            ui.label(labels,ownSummary,12,ui.accent,bold=true).apply {maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
+                            ui.label(labels,friendSummary,12,ui.muted).apply {maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
+                        }
+                    }
+                }
+            }else if(commonMatches.isEmpty()){
+                if(loaded && !busy && !compareLoading && error.isBlank()) ui.label(rows,"Nenhum livro em comum nos itens carregados.",14,ui.muted)
             }else {
                 commonMatches.forEachIndexed { idx, (book, own) ->
                     val pages=book.get("pages")?.takeUnless {it.isJsonNull}?.asInt
