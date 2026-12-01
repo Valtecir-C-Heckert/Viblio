@@ -158,7 +158,7 @@ def test_club_cards_unread_counts_inviter_isolation_and_scoped_replies(api):
     reply=call(api,b,f'/v1/clubs/{group}/stages/{s1}/messages',{'body':'Concordo totalmente!','reply_to_id':m1})['id']
     items=get(api,b,f'/v1/clubs/{group}/stages/{s1}/messages')['items']
     child=next(x for x in items if x['id']==reply)
-    assert child['reply_to']=={'id':m1,'username':a['user']['username'],'body':'Primeira impressão sobre o livro'}
+    assert child['reply_to']=={'id':m1,'username':a['user']['username'],'body':'Primeira impressão sobre o livro','has_spoiler':False}
     assert [s['unread'] for s in get(api,b,f'/v1/clubs/{group}')['stages']]==[0,1]
     assert next(e for e in get(api,a,'/v1/clubs')['items'] if e['id']==group)['unread_count']==1
     # Deleting parent clears reply_to without deleting child.
