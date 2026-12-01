@@ -1,11 +1,13 @@
 import copy,concurrent.futures,gzip,json,uuid
-import pytest
+import psycopg,pytest
 from fastapi.testclient import TestClient
 from app.main import create_app
 from app.personal_library import merge_snapshot,compact
 from test_api import DSN,TOKEN,AUTH
 @pytest.fixture
 def api(tmp_path):
+    with psycopg.connect(DSN,autocommit=True) as db:
+        db.execute('DELETE FROM public.viblio_auth_attempts')
     with TestClient(create_app(DSN,TOKEN,tmp_path,'http://localhost:8088')) as client:yield client
 def headers(user):return {'Authorization':'Bearer '+user['token']}
 _ADMIN_SESSION=None
