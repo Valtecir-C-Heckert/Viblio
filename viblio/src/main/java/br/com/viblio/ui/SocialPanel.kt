@@ -54,6 +54,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
     private var eventsSeen=0L;private var eventsApplied=0L;private var messagesFetching=false
     private var messageList:LinearLayout?=null;private var liveStatus:TextView?=null
     private var replyBanner:LinearLayout?=null;private var replyBannerLabel:TextView?=null
+    private var composerSpoilerBox:LinearLayout?=null;private var composerSpoilerBtn:TextView?=null
     private val fetchTag=Any()
     private val liveRefresh=Runnable {refreshMessages()}
     private val liveReconnect=Runnable {startLive()}
@@ -2361,21 +2362,43 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
         replyBanner?.visibility=if(id!=null && stageInfo.y("is_open"))View.VISIBLE else View.GONE
         replyBannerLabel?.text=if(id!=null)"Respondendo a @$replyToUser" else ""
     }
+    private fun updateSpoilerComposerStyle(){
+        val gallery=isGalleryMode()
+        val borderColor=alphaColor(ui.lineColor,196)
+        val on=composerSpoiler
+        composerSpoilerBox?.background=if(gallery) ui.pillShape(alphaColor(ui.background,220),20,if(on) ui.accent else borderColor)
+            else ui.outlined(alphaColor(ui.background,230),if(on) ui.accent else borderColor,0)
+        composerSpoilerBtn?.apply {
+            text="⚠"
+            setTextColor(if(on) ui.background else alphaColor(ui.muted,205))
+            background=when {
+                on && gallery -> ui.pillShape(ui.accent,14)
+                on -> ui.outlined(ui.accent,ui.accent,0)
+                gallery -> ui.pillRipple(Color.TRANSPARENT,14)
+                else -> ui.ripple(Color.TRANSPARENT,0)
+            }
+            contentDescription=if(on)"Spoiler ativado" else "Marcar comentário como spoiler"
+        }
+        composer?.hint=if(on)"Comentário com spoiler" else "Escreva seu comentário"
+    }
     private fun discussionControls(){
         val open=loaded && !busy && stageInfo.y("is_open")
         composer?.isEnabled=open
+        composerSpoilerBtn?.isEnabled=open
         val canSend=open && draft.isNotBlank()
         sendComment?.isEnabled=canSend
         sendComment?.alpha=if(canSend) 1f else 0.45f
         liveStatus?.text=error
         liveStatus?.visibility=if(error.isBlank())View.GONE else View.VISIBLE
         updateReplyBanner()
+        updateSpoilerComposerStyle()
     }
     private fun stopLive(){
         liveEpoch++;liveTag?.let {api?.cancel(it)};liveTag=null;livePath=""
         api?.cancel(fetchTag);messagesFetching=false;eventsSeen=0;eventsApplied=0;liveRetry=1000
         handler.removeCallbacks(liveRefresh);handler.removeCallbacks(liveReconnect)
         messageList=null;composer=null;sendComment=null;liveStatus=null;replyBanner=null;replyBannerLabel=null
+        composerSpoilerBox=null;composerSpoilerBtn=null
     }
     private fun validDiscussion(epoch:Int,profile:String,path:String)=active && !closed && epoch==liveEpoch && identity==profile && who()==profile && path=="/v1/clubs/$club/stages/$stage/events" && messageBefore==null
     private fun startLive(){
@@ -2486,27 +2509,14 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
         }
         replyBanner=banner;replyBannerLabel=bannerText
 
-        // Compact Spoiler toggle row above input
-        lateinit var spoilerToggle:TextView
-        fun styleSpoilerToggle(){
-            val on=composerSpoiler
-            spoilerToggle.text=if(on)"⚠ Spoiler ativado" else "⚠ Spoiler"
-            spoilerToggle.setTextColor(if(on) ui.background else ui.muted)
-            spoilerToggle.background=if(on) ui.pillShape(ui.accent,12) else ui.pillShape(alphaColor(ui.background,180),12,borderColor)
-        }
-        val spoilerRow=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
-        if(stageInfo.y("is_open")) composerCard.addView(spoilerRow,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(6)})
-        spoilerToggle=gText("⚠ Spoiler",10.5f,ui.muted,medium=true).apply {
-            tag="club-spoiler-toggle"
-            setPadding(ui.dp(10),ui.dp(4),ui.dp(10),ui.dp(4))
-            isFocusable=true
-            setOnClickListener {composerSpoiler=!composerSpoiler;styleSpoilerToggle()}
-        }
-        styleSpoilerToggle()
-        spoilerRow.addView(spoilerToggle,LinearLayout.LayoutParams(-2,-2))
-
         val inputRow=ui.row().apply {gravity=Gravity.BOTTOM}
         composerCard.addView(inputRow,LinearLayout.LayoutParams(-1,-2))
+
+        val inputBox=ui.row().apply {
+            gravity=Gravity.BOTTOM
+            minimumHeight=ui.dp(40)
+        }
+        inputRow.addView(inputBox,LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=ui.dp(8)})
 
         val field=EditText(activity).apply {
             hint="Escreva seu comentário"
@@ -2524,8 +2534,8 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
             filters=arrayOf(InputFilter.LengthFilter(2000))
             tag="club-message"
             isEnabled=stageInfo.y("is_open")
-            background=if(gallery) ui.pillShape(alphaColor(ui.background,220),20,borderColor) else ui.outlined(alphaColor(ui.background,230),borderColor,0)
-            setPadding(ui.dp(if(gallery) 14 else 10),ui.dp(9),ui.dp(if(gallery) 14 else 10),ui.dp(9))
+            background=null
+            setPadding(ui.dp(if(gallery) 14 else 10),ui.dp(9),ui.dp(4),ui.dp(9))
             minHeight=ui.dp(40)
             setOnFocusChangeListener {_,hasFocus->
                 if(hasFocus)activity.findViewById<ScrollView>(br.com.centralcasa.R.id.content_scroll)?.post {
@@ -2533,8 +2543,30 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                 }
             }
         }
-        inputRow.addView(field,LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=ui.dp(8)})
+        inputBox.addView(field,LinearLayout.LayoutParams(0,-2,1f))
         composer=field
+
+        val spoilerToggle=gText("⚠",12.5f,ui.muted,medium=true).apply {
+            tag="club-spoiler-toggle"
+            gravity=Gravity.CENTER
+            minWidth=ui.dp(28)
+            minHeight=ui.dp(28)
+            isFocusable=true
+            visibility=if(stageInfo.y("is_open")) View.VISIBLE else View.GONE
+            setOnClickListener {
+                if(!isEnabled)return@setOnClickListener
+                composerSpoiler=!composerSpoiler
+                updateSpoilerComposerStyle()
+            }
+        }
+        inputBox.addView(spoilerToggle,LinearLayout.LayoutParams(ui.dp(28),ui.dp(28)).apply {
+            marginStart=ui.dp(2)
+            marginEnd=ui.dp(6)
+            bottomMargin=ui.dp(6)
+        })
+        composerSpoilerBox=inputBox
+        composerSpoilerBtn=spoilerToggle
+        updateSpoilerComposerStyle()
 
         val send=if(gallery){
             gText("Enviar",12.5f,ui.background,medium=true).apply {
@@ -2629,13 +2661,41 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
     }
 
     private fun openClubReactionPicker(messageId:Long,currentMine:String?){
-        val labels=FeedGrouping.REACTION_ORDER.map {k->
-            val mark=if(k==currentMine)" · remover" else ""
-            "${FeedGrouping.reactionEmoji(k)}$mark"
-        }.toTypedArray()
-        tracked(AlertDialog.Builder(activity).setTitle("Reagir").setItems(labels){_,idx->
-            toggleClubMessageReaction(messageId,FeedGrouping.REACTION_ORDER[idx],currentMine)
-        }.setNegativeButton("Cancelar",null).create())
+        val borderColor=alphaColor(ui.lineColor,196)
+        lateinit var dialog:AlertDialog
+        val row=ui.row().apply {
+            gravity=Gravity.CENTER
+            setPadding(ui.dp(16),ui.dp(14),ui.dp(16),ui.dp(6))
+        }
+        FeedGrouping.REACTION_ORDER.forEach {k->
+            val isMine=k==currentMine
+            row.addView(
+                TextView(activity).apply {
+                    text=FeedGrouping.reactionEmoji(k)
+                    textSize=22f
+                    gravity=Gravity.CENTER
+                    minWidth=ui.dp(48)
+                    minHeight=ui.dp(44)
+                    background=ui.pillShape(if(isMine) ui.tint(ui.accent,48) else alphaColor(ui.surface,210),14,if(isMine) ui.accent else borderColor)
+                    contentDescription=if(isMine)"Remover reação" else "Reagir"
+                    isFocusable=true
+                    setOnClickListener {
+                        dialog.dismiss()
+                        toggleClubMessageReaction(messageId,k,currentMine)
+                    }
+                },
+                LinearLayout.LayoutParams(ui.dp(50),ui.dp(46)).apply {marginStart=ui.dp(4);marginEnd=ui.dp(4)},
+            )
+        }
+        val builder=AlertDialog.Builder(activity)
+            .setTitle("Reagir")
+            .setView(row)
+            .setNegativeButton("Cancelar",null)
+        if(currentMine!=null){
+            builder.setNeutralButton("Remover"){_,_->toggleClubMessageReaction(messageId,currentMine,currentMine)}
+        }
+        dialog=builder.create()
+        tracked(dialog)
     }
 
     private fun buildInlineSpoilerCharSequence(msgId:Long,raw:String,onRevealToggle:()->Unit):Pair<CharSequence,Boolean>{
@@ -2671,7 +2731,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
         return sb to true
     }
 
-    private fun renderMessageReactionsRow(container:LinearLayout,m:JsonObject,isOpen:Boolean,borderColor:Int){
+    private fun renderMessageReactionsRow(container:LinearLayout,m:JsonObject,isOpen:Boolean,borderColor:Int):String?{
         val msgId=m.n("id")
         val rx=m.o("reactions")
         val counts=rx.o("counts")
@@ -2688,25 +2748,17 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                         background=ui.pillShape(if(isMine) ui.tint(ui.accent,42) else alphaColor(ui.surface,210),12,if(isMine) ui.accent else borderColor)
                         if(isOpen){
                             isFocusable=true
-                            setOnClickListener {toggleClubMessageReaction(msgId,k,mine)}
+                            setOnClickListener {
+                                if(isMine) openClubReactionPicker(msgId,mine)
+                                else toggleClubMessageReaction(msgId,k,mine)
+                            }
                         }
                     },
                     LinearLayout.LayoutParams(-2,-2).apply {marginEnd=ui.dp(5)},
                 )
             }
         }
-        if(isOpen){
-            container.addView(
-                gText("+",11f,ui.muted,medium=true).apply {
-                    tag="club-msg-rx-add:$msgId"
-                    setPadding(ui.dp(7),ui.dp(2),ui.dp(7),ui.dp(2))
-                    background=ui.pillShape(alphaColor(ui.surface,170),12,borderColor)
-                    isFocusable=true
-                    setOnClickListener {openClubReactionPicker(msgId,mine)}
-                },
-                LinearLayout.LayoutParams(-2,-2).apply {marginEnd=ui.dp(8)},
-            )
-        }
+        return mine
     }
 
     private fun renderMessages(parent:LinearLayout){
@@ -2846,8 +2898,18 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
 
                 val foot=ui.row().apply {gravity=Gravity.CENTER_VERTICAL;setPadding(bodyPadStart,ui.dp(6),0,0)}
                 msgCol.addView(foot,LinearLayout.LayoutParams(-1,-2))
-                renderMessageReactionsRow(foot,m,stageInfo.y("is_open"),borderColor)
+                val myRx=renderMessageReactionsRow(foot,m,stageInfo.y("is_open"),borderColor)
                 foot.addView(View(activity),LinearLayout.LayoutParams(0,1,1f))
+                if(stageInfo.y("is_open") && myRx==null){
+                    foot.addView(
+                        gText("Reagir",10.5f,ui.muted,medium=true).apply {
+                            tag="club-msg-react:$msgId"
+                            setPadding(ui.dp(6),ui.dp(2),ui.dp(10),ui.dp(2));isFocusable=true
+                            setOnClickListener {openClubReactionPicker(msgId,myRx)}
+                        },
+                        LinearLayout.LayoutParams(-2,-2),
+                    )
+                }
                 if(stageInfo.y("is_open")){
                     foot.addView(
                         gText("Responder",10.5f,ui.muted,medium=true).apply {
@@ -2914,8 +2976,17 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                     }
                 }
                 val footer=ui.row().apply {gravity=Gravity.CENTER_VERTICAL};message.addView(footer,LinearLayout.LayoutParams(-1,-2).apply {topMargin=ui.dp(6)})
-                renderMessageReactionsRow(footer,m,stageInfo.y("is_open"),borderColor)
+                val myRx=renderMessageReactionsRow(footer,m,stageInfo.y("is_open"),borderColor)
                 footer.addView(View(activity),LinearLayout.LayoutParams(0,1,1f))
+                if(stageInfo.y("is_open") && myRx==null){
+                    TextView(activity).apply {
+                        text="Reagir";textSize=10f;setTextColor(ui.muted);typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+                        tag="club-msg-react:$msgId"
+                        setPadding(ui.dp(6),ui.dp(4),ui.dp(6),ui.dp(2));isFocusable=true
+                        setOnClickListener {openClubReactionPicker(msgId,myRx)}
+                        footer.addView(this,LinearLayout.LayoutParams(-2,-2))
+                    }
+                }
                 if(stageInfo.y("is_open")){
                     TextView(activity).apply {
                         text="Responder";textSize=10f;setTextColor(ui.muted);typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
