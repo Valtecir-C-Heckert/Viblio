@@ -20,6 +20,7 @@ class FriendCoverLoader(private val fetch:(String)->ByteArray) {
     private val colorCallbacks=mutableMapOf<String,MutableList<(Int?)->Unit>>()
     private val bitmapCallbacks=mutableMapOf<String,MutableList<(Bitmap?)->Unit>>()
     private val eagerColors=mutableSetOf<String>()
+    private val eagerBitmaps=mutableSetOf<String>()
     private val entries=linkedMapOf<ImageView,String>()
     private val loading=mutableSetOf<String>()
     private val failed=mutableSetOf<String>()
@@ -54,6 +55,7 @@ class FriendCoverLoader(private val fetch:(String)->ByteArray) {
         colorCallbacks.clear()
         bitmapCallbacks.clear()
         eagerColors.clear()
+        eagerBitmaps.clear()
         failed.clear()
         retries.clear()
         handler.removeCallbacks(scan)
@@ -89,13 +91,13 @@ class FriendCoverLoader(private val fetch:(String)->ByteArray) {
         schedule()
     }
 
-    /** Reuses the decoded RAM thumbnail for blurred club chat backdrops without extra fetches. */
+    /** Reuses the decoded RAM thumbnail for blurred backdrops and profile avatars without extra fetches. */
     fun bitmap(path:String,eager:Boolean=false,done:(Bitmap?)->Unit){
         if(closed || path.isBlank())return
         memory.get(path)?.takeIf {!it.isRecycled}?.let {cached->handler.post {if(!closed && !cached.isRecycled)done(cached)};return}
         if(path in failed){handler.post {if(!closed)done(null)};return}
         bitmapCallbacks.getOrPut(path){mutableListOf()}.add(done)
-        if(eager)eagerColors.add(path)
+        if(eager)eagerBitmaps.add(path)
         schedule()
     }
 
@@ -125,7 +127,7 @@ class FriendCoverLoader(private val fetch:(String)->ByteArray) {
             }
         }
         toRemove.forEach {entries.remove(it)}
-        val queue=(eagerColors.toList()+visiblePaths+lookaheadPaths).distinct()
+        val queue=(eagerColors.toList()+eagerBitmaps.toList()+visiblePaths+lookaheadPaths).distinct()
         for(path in queue){
             if(loading.size>=MAX_CONCURRENT)break
             if(path in loading || path in failed || memory.get(path)?.takeIf {!it.isRecycled}!=null)continue
@@ -154,6 +156,7 @@ class FriendCoverLoader(private val fetch:(String)->ByteArray) {
                         } else {
                             failed.add(path)
                             eagerColors.remove(path)
+                            eagerBitmaps.remove(path)
                             colors[path]=null
                             colorCallbacks.remove(path)?.forEach {it(null)}
                             bitmapCallbacks.remove(path)?.forEach {it(null)}
@@ -162,6 +165,7 @@ class FriendCoverLoader(private val fetch:(String)->ByteArray) {
                         retries.remove(path)
                         memory.put(path,bitmap)
                         eagerColors.remove(path)
+                        eagerBitmaps.remove(path)
                         if(needColor){
                             colors[path]=color
                             colorCallbacks.remove(path)?.forEach {it(color)}
@@ -186,7 +190,7 @@ class FriendCoverLoader(private val fetch:(String)->ByteArray) {
         observer?.takeIf {it.isAlive}?.removeOnScrollChangedListener(listener)
         root?.removeOnLayoutChangeListener(layout)
         root=null;observer=null
-        entries.clear();colors.clear();colorCallbacks.clear();bitmapCallbacks.clear();eagerColors.clear();failed.clear();retries.clear()
+        entries.clear();colors.clear();colorCallbacks.clear();bitmapCallbacks.clear();eagerColors.clear();eagerBitmaps.clear();failed.clear();retries.clear()
         memory.evictAll()
         worker.shutdownNow()
         handler.removeCallbacksAndMessages(null)

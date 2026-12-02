@@ -205,6 +205,46 @@ class AccountManager(private val activity:Activity,private val changed:()->Unit,
             }
         }
     }
+    fun openAvatarCropFromUri(uri:android.net.Uri,ui:br.com.centralcasa.ui.DisplayUi) {
+        if(!signedIn)return
+        work("Carregando foto…",action={
+            AvatarImagePrep.decodePreview(activity,uri) ?: throw IllegalArgumentException("Não foi possível ler a imagem escolhida.")
+        }) {preview->
+            if(closed || activity.isFinishing || activity.isDestroyed){
+                if(!preview.isRecycled)preview.recycle()
+                return@work
+            }
+            br.com.viblio.ui.AvatarCropDialog.show(
+                activity,
+                ui,
+                preview,
+                onConfirm={spec->uploadAvatarCropped(preview,spec)},
+                onCancel={if(!preview.isRecycled)preview.recycle()},
+            )
+        }
+    }
+    private fun uploadAvatarCropped(preview:android.graphics.Bitmap,spec:AvatarImagePrep.AvatarCropSpec) {
+        if(!signedIn){if(!preview.isRecycled)preview.recycle();return}
+        work("Salvando foto de perfil…",action={
+            val jpeg=try {
+                AvatarImagePrep.encodeCroppedJpeg(preview,spec) ?: throw IllegalArgumentException("Não foi possível preparar a imagem escolhida.")
+            } finally {
+                if(!preview.isRecycled)preview.recycle()
+            }
+            val client=api()
+            try {
+                check(client.call("/v1/auth/info").get("avatar_api")?.asInt?.let {it>=1}==true){"Atualize a API do servidor para usar foto de perfil."}
+                client.uploadAvatar(jpeg)
+            } finally {client.close()}
+        }) {user->
+            cachedOwnAvatarPath="";cachedOwnAvatarBitmap=null
+            session?.add("user",user);session?.let {secret.save(it.toString())}
+            status="Foto de perfil atualizada."
+            loadOwnAvatar {}
+            onSyncUploaded?.invoke()
+            changed()
+        }
+    }
     fun uploadAvatarFromUri(uri:android.net.Uri) {
         if(!signedIn)return
         work("Salvando foto de perfil…",action={

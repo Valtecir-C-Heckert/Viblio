@@ -65,6 +65,7 @@ class ClubReadingTrackView(
     private val members: List<ClubTrackMember>,
     private val stages: List<ClubTrackStage>,
     loader: FriendCoverLoader? = null,
+    ownBitmap: Bitmap? = null,
 ) : View(context) {
     private val avatars = mutableMapOf<String, Bitmap>()
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -72,9 +73,14 @@ class ClubReadingTrackView(
     private val dstRect = RectF()
 
     init {
+        if (ownBitmap != null && !ownBitmap.isRecycled) {
+            members.firstOrNull { it.isMe && it.avatarPath.isNotBlank() }?.let {
+                avatars[it.avatarPath] = ownBitmap
+            }
+        }
         if (loader != null) {
-            members.map { it.avatarPath }.filter { it.isNotBlank() }.distinct().forEach { path ->
-                loader.bitmap(path) { bmp ->
+            members.map { it.avatarPath }.filter { it.isNotBlank() && !avatars.containsKey(it) }.distinct().forEach { path ->
+                loader.bitmap(path, eager = true) { bmp ->
                     if (bmp != null && !bmp.isRecycled) {
                         avatars[path] = bmp
                         invalidate()

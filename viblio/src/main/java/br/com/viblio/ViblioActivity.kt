@@ -1026,7 +1026,7 @@ class ViblioActivity : Activity() {
         if(requestCode==950){
             val uri=data?.data
             if(resultCode==RESULT_OK && uri!=null && accounts.signedIn){
-                accounts.uploadAvatarFromUri(uri)
+                accounts.openAvatarCropFromUri(uri,ui)
             }
             return
         }

@@ -180,7 +180,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
         return circle
     }
     private fun avatarIcon(parent:LinearLayout,label:String,avatarPath:String,sizeDp:Int,palette:DisplayUi=ui,textSizeSp:Float=11f,marginEndDp:Int=10,circular:Boolean=true,highlight:Boolean=false)=
-        AvatarView.addTo(parent,activity,ui,label,avatarPath,images,sizeDp,textSizeSp,marginEndDp,circular,highlight,palette)
+        AvatarView.addTo(parent,activity,ui,label,avatarPath,images,sizeDp,textSizeSp,marginEndDp,circular,highlight,palette,preloadedBitmap=if(avatarPath.isNotBlank() && avatarPath==accounts.avatar) accounts.cachedOwnAvatar() else null)
     private fun clearBackdrop(){
         backdropPath="";backdropRequest=""
         backdropBitmap=null
@@ -793,7 +793,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                 }
                 r1.addView(userTap,LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=ui.dp(8)})
                 val feedInitial=entry.actorUsername.ifBlank {if(isSelf)"V" else "L"}.take(1).uppercase()
-                val feedAv=if(isSelf) entry.actorAvatar.ifBlank {accounts.avatar} else entry.actorAvatar
+                val feedAv=if(isSelf) accounts.avatar else entry.actorAvatar
                 avatarIcon(userTap,feedInitial,feedAv,18,palette,9f,6,circular=true,highlight=isSelf)
                 val userLabel=gText(if(isSelf)"Você" else "@${entry.actorUsername}",11f,if(isSelf) ui.accent else ui.muted,medium=isSelf).apply {
                     maxLines=1;ellipsize=TextUtils.TruncateAt.END
@@ -890,7 +890,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
             }
             r1.addView(userTap,LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=ui.dp(6)})
             val feedInitial=entry.actorUsername.ifBlank {if(isSelf)"V" else "L"}.take(1).uppercase()
-            val feedAv=if(isSelf) entry.actorAvatar.ifBlank {accounts.avatar} else entry.actorAvatar
+            val feedAv=if(isSelf) accounts.avatar else entry.actorAvatar
             avatarIcon(userTap,feedInitial,feedAv,18,palette,9f,5,circular=true,highlight=isSelf)
             palette.label(userTap,if(isSelf)"Você" else "@${entry.actorUsername}",11,if(isSelf) palette.accent else palette.text).apply {
                 typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
@@ -1512,7 +1512,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
         title(rhythmHeader,"$average%",18,ui.accent).layoutParams=LinearLayout.LayoutParams(-2,-2)
         renderRhythmBar(parent,average)
         val membersStrip=ui.row().apply {gravity=Gravity.CENTER_VERTICAL};parent.addView(membersStrip,LinearLayout.LayoutParams(-1,-2).apply {topMargin=ui.dp(8)})
-        members.take(5).forEach {m->avatarIcon(membersStrip,ClubFormatting.monogram(m.s("username"),1),m.s("avatar"),26,ui,11f,4,circular=false)}
+        members.take(5).forEach {m->val av=if(m.s("username")==accounts.username) accounts.avatar else m.s("avatar");avatarIcon(membersStrip,ClubFormatting.monogram(m.s("username"),1),av,26,ui,11f,4,circular=false)}
         if(members.size>5)text(membersStrip,"+${members.size-5}",10,ui.muted).layoutParams=LinearLayout.LayoutParams(-2,-2).apply {marginStart=ui.dp(4)}
         membersStrip.addView(View(activity),LinearLayout.LayoutParams(0,1,1f))
         TextView(activity).apply {
@@ -1600,7 +1600,8 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                 feedContainer.addView(panel,LinearLayout.LayoutParams(-1,-2))
                 val actorObj=event.o("actor")
                 val actorName=actorObj.s("username")
-                avatarIcon(panel,ClubFormatting.monogram(actorName,1),actorObj.s("avatar"),28,ui,11f,10,circular=false)
+                val actorAv=if(actorName==accounts.username) accounts.avatar else actorObj.s("avatar")
+                avatarIcon(panel,ClubFormatting.monogram(actorName,1),actorAv,28,ui,11f,10,circular=false)
                 val bodyCol=ui.column();panel.addView(bodyCol,LinearLayout.LayoutParams(0,-2,1f))
                 val head=ui.row();bodyCol.addView(head,LinearLayout.LayoutParams(-1,-2))
                 text(head,"@$actorName",12,ui.text,bold=true).layoutParams=LinearLayout.LayoutParams(0,-2,1f)
@@ -1701,18 +1702,19 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
         )
 
         val trackMembers=members.map {m->
+            val isMe=m.s("username")==accounts.username
             ClubTrackMember(
                 monogram=ClubFormatting.monogram(m.s("username"),1),
                 page=m.n("page"),
-                isMe=m.s("username")==accounts.username,
-                avatarPath=m.s("avatar"),
+                isMe=isMe,
+                avatarPath=if(isMe) accounts.avatar else m.s("avatar"),
             )
         }
         val trackStages=stages.mapIndexed {idx,s->
             ClubTrackStage(number=idx+1,pageLimit=s.n("page_limit"),isCurrent=idx==currentIdx)
         }
         root.addView(
-            ClubReadingTrackView(activity,ui,pages,trackMembers,trackStages,images),
+            ClubReadingTrackView(activity,ui,pages,trackMembers,trackStages,images,ownBitmap=accounts.cachedOwnAvatar()),
             LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(10)},
         )
 
@@ -2091,7 +2093,8 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                 val row=ui.row().apply {gravity=Gravity.CENTER_VERTICAL;setPadding(0,ui.dp(11),0,ui.dp(11))}
                 root.addView(row,LinearLayout.LayoutParams(-1,-2))
                 val uname=m.s("username")
-                avatarIcon(row,ClubFormatting.monogram(uname,1),m.s("avatar"),34,ui,12f,12,circular=true,highlight=uname==accounts.username)
+                val mAv=if(uname==accounts.username) accounts.avatar else m.s("avatar")
+                avatarIcon(row,ClubFormatting.monogram(uname,1),mAv,34,ui,12f,12,circular=true,highlight=uname==accounts.username)
                 val col=ui.column();row.addView(col,LinearLayout.LayoutParams(0,-2,1f))
                 val top=ui.row().apply {gravity=Gravity.CENTER_VERTICAL};col.addView(top,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(2)})
                 top.addView(gText("@$uname",13.5f,if(uname==accounts.username)ui.accent else ui.text,medium=true),LinearLayout.LayoutParams(0,-2,1f))
@@ -2122,7 +2125,9 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
             if(idx>0)container.addView(View(activity).apply {setBackgroundColor(ui.lineColor)},LinearLayout.LayoutParams(-1,ui.dp(1).coerceAtLeast(1)))
             val row=ui.row().apply {gravity=Gravity.CENTER_VERTICAL;setPadding(ui.dp(12),ui.dp(10),ui.dp(12),ui.dp(10))}
             container.addView(row,LinearLayout.LayoutParams(-1,-2))
-            avatarIcon(row,ClubFormatting.monogram(m.s("username"),1),m.s("avatar"),32,ui,12f,10,circular=false,highlight=m.s("username")==accounts.username)
+            val mUname=m.s("username")
+            val mAv=if(mUname==accounts.username) accounts.avatar else m.s("avatar")
+            avatarIcon(row,ClubFormatting.monogram(mUname,1),mAv,32,ui,12f,10,circular=false,highlight=mUname==accounts.username)
             val labels=ui.column();row.addView(labels,LinearLayout.LayoutParams(0,-2,1f))
             text(labels,"@${m.s("username")}",13,ui.text,bold=true)
             val page=m.n("page")
@@ -2855,7 +2860,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
             val replyTo=m.o("reply_to");val hasReply=replyTo.n("id")>0
             val username=m.s("username")
             val isMine=username==accounts.username
-            val msgAvatar=m.s("avatar").ifBlank {if(isMine) accounts.avatar else ""}
+            val msgAvatar=if(isMine) accounts.avatar else m.s("avatar")
             val isWholeSpoiler=m.y("has_spoiler")
             val isRevealed=msgId in revealedSpoilers
             val replyHidden=replyTo.y("has_spoiler")
@@ -2927,9 +2932,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
 
                 val hRow=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
                 msgCol.addView(hRow,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(4)})
-                if(!hasReply){
-                    avatarIcon(hRow,ClubFormatting.monogram(username,1),msgAvatar,22,ui,9.5f,8,circular=true,highlight=isMine)
-                }
+                avatarIcon(hRow,ClubFormatting.monogram(username,1),msgAvatar,22,ui,9.5f,8,circular=true,highlight=isMine)
                 hRow.addView(
                     gText("@$username",12f,if(isMine)ui.accent else ui.text,medium=true),
                     LinearLayout.LayoutParams(0,-2,1f),
@@ -2954,7 +2957,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                     )
                 }
 
-                val bodyPadStart=if(hasReply) 0 else ui.dp(30)
+                val bodyPadStart=ui.dp(30)
                 if(isWholeSpoiler && !isRevealed){
                     val veil=SpoilerVeilView(
                         activity,

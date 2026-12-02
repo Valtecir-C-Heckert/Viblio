@@ -13,18 +13,32 @@ import android.os.Build
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import kotlin.math.roundToInt
 
 /**
- * Decodes, orientates, center-crops, and compresses a user-selected gallery image
- * into a bounded square EXIF-stripped JPEG ready for PUT /v1/me/avatar.
+ * Decodes, orientates, crops (default center or user circular selection), and compresses
+ * a gallery image into a bounded square EXIF-stripped JPEG ready for PUT /v1/me/avatar.
  */
 object AvatarImagePrep {
     const val MAX_SOURCE_BYTES = 24 * 1024 * 1024
     const val MAX_DECODE_SIDE = 1024
     const val MIN_AVATAR_SIDE = 64
     const val MAX_AVATAR_SIDE = 512
+    const val MIN_CROP_SCALE = 1f
+    const val MAX_CROP_SCALE = 4f
 
     data class SquareCrop(val left: Int, val top: Int, val side: Int)
+
+    /**
+     * Normalized circular crop state:
+     * - [scale] in 1f..4f where 1f fits the image's smaller side to the circle diameter.
+     * - [normOffsetX]/[normOffsetY] shift of the image center relative to the circle diameter.
+     */
+    data class AvatarCropSpec(
+        val scale: Float = 1f,
+        val normOffsetX: Float = 0f,
+        val normOffsetY: Float = 0f,
+    )
 
     fun computeSampleSize(width: Int, height: Int, maxSide: Int = MAX_DECODE_SIDE): Int {
         if (width <= 0 || height <= 0 || maxSide <= 0) return 1
@@ -53,6 +67,32 @@ object AvatarImagePrep {
         return SquareCrop(left = (w - side) / 2, top = (h - side) / 2, side = side)
     }
 
+    fun clampCropSpec(imgWidth: Int, imgHeight: Int, spec: AvatarCropSpec): AvatarCropSpec {
+        val w = imgWidth.coerceAtLeast(1).toFloat()
+        val h = imgHeight.coerceAtLeast(1).toFloat()
+        val minSide = minOf(w, h)
+        val s = spec.scale.coerceIn(MIN_CROP_SCALE, MAX_CROP_SCALE)
+        val maxX = ((w * s / minSide - 1f) / 2f).coerceAtLeast(0f)
+        val maxY = ((h * s / minSide - 1f) / 2f).coerceAtLeast(0f)
+        return AvatarCropSpec(
+            scale = s,
+            normOffsetX = spec.normOffsetX.coerceIn(-maxX, maxX),
+            normOffsetY = spec.normOffsetY.coerceIn(-maxY, maxY),
+        )
+    }
+
+    fun computeCropRect(imgWidth: Int, imgHeight: Int, spec: AvatarCropSpec): SquareCrop {
+        val w = imgWidth.coerceAtLeast(1)
+        val h = imgHeight.coerceAtLeast(1)
+        val clamped = clampCropSpec(w, h, spec)
+        val minSide = minOf(w, h).toFloat()
+        val cropSideF = minSide / clamped.scale
+        val side = cropSideF.roundToInt().coerceIn(1, minOf(w, h))
+        val left = (w / 2f - (0.5f + clamped.normOffsetX) * cropSideF).roundToInt().coerceIn(0, w - side)
+        val top = (h / 2f - (0.5f + clamped.normOffsetY) * cropSideF).roundToInt().coerceIn(0, h - side)
+        return SquareCrop(left = left, top = top, side = side)
+    }
+
     fun computeOutputSide(cropSide: Int): Int =
         cropSide.coerceIn(MIN_AVATAR_SIDE, MAX_AVATAR_SIDE)
 
@@ -72,14 +112,47 @@ object AvatarImagePrep {
         return out.toByteArray().takeIf { it.isNotEmpty() }
     }
 
-    fun prepareJpeg(context: Context, uri: Uri): ByteArray? {
-        val decoded = decodeWithImageDecoder(context, uri)
-            ?: decodeWithBitmapFactory(context, uri)
-            ?: return null
+    fun decodePreview(context: Context, uri: Uri): Bitmap? =
+        decodeWithImageDecoder(context, uri) ?: decodeWithBitmapFactory(context, uri)
+
+    fun prepareJpeg(context: Context, uri: Uri, spec: AvatarCropSpec = AvatarCropSpec()): ByteArray? {
+        val decoded = decodePreview(context, uri) ?: return null
         return try {
-            encodeSquareJpeg(decoded)
+            encodeCroppedJpeg(decoded, spec)
         } finally {
             if (!decoded.isRecycled) decoded.recycle()
+        }
+    }
+
+    fun encodeCroppedJpeg(source: Bitmap, spec: AvatarCropSpec = AvatarCropSpec()): ByteArray? {
+        if (source.isRecycled || source.width <= 0 || source.height <= 0) return null
+        val crop = computeCropRect(source.width, source.height, spec)
+        val square = Bitmap.createBitmap(source, crop.left, crop.top, crop.side, crop.side)
+        val targetSide = computeOutputSide(crop.side)
+        var resized: Bitmap = square
+        try {
+            if (targetSide != square.width) {
+                resized = Bitmap.createScaledBitmap(square, targetSide, targetSide, true)
+            }
+            val flattened = if (resized.hasAlpha()) {
+                Bitmap.createBitmap(resized.width, resized.height, Bitmap.Config.ARGB_8888).also { bg ->
+                    val canvas = Canvas(bg)
+                    canvas.drawColor(Color.rgb(26, 29, 33))
+                    canvas.drawBitmap(resized, 0f, 0f, null)
+                }
+            } else {
+                resized
+            }
+            try {
+                val out = ByteArrayOutputStream()
+                if (!flattened.compress(Bitmap.CompressFormat.JPEG, 88, out)) return null
+                return out.toByteArray().takeIf { it.isNotEmpty() }
+            } finally {
+                if (flattened !== resized && !flattened.isRecycled) flattened.recycle()
+            }
+        } finally {
+            if (resized !== square && !resized.isRecycled) resized.recycle()
+            if (square !== source && !square.isRecycled) square.recycle()
         }
     }
 
@@ -150,37 +223,5 @@ object AvatarImagePrep {
                 if (it !== decoded) decoded.recycle()
             }
         }.getOrDefault(decoded)
-    }
-
-    private fun encodeSquareJpeg(source: Bitmap): ByteArray? {
-        if (source.width <= 0 || source.height <= 0) return null
-        val crop = computeSquareCrop(source.width, source.height)
-        val square = Bitmap.createBitmap(source, crop.left, crop.top, crop.side, crop.side)
-        val targetSide = computeOutputSide(crop.side)
-        var resized: Bitmap = square
-        try {
-            if (targetSide != square.width) {
-                resized = Bitmap.createScaledBitmap(square, targetSide, targetSide, true)
-            }
-            val flattened = if (resized.hasAlpha()) {
-                Bitmap.createBitmap(resized.width, resized.height, Bitmap.Config.ARGB_8888).also { bg ->
-                    val canvas = Canvas(bg)
-                    canvas.drawColor(Color.rgb(26, 29, 33))
-                    canvas.drawBitmap(resized, 0f, 0f, null)
-                }
-            } else {
-                resized
-            }
-            try {
-                val out = ByteArrayOutputStream()
-                if (!flattened.compress(Bitmap.CompressFormat.JPEG, 88, out)) return null
-                return out.toByteArray().takeIf { it.isNotEmpty() }
-            } finally {
-                if (flattened !== resized && !flattened.isRecycled) flattened.recycle()
-            }
-        } finally {
-            if (resized !== square && !resized.isRecycled) resized.recycle()
-            if (square !== source && !square.isRecycled) square.recycle()
-        }
     }
 }

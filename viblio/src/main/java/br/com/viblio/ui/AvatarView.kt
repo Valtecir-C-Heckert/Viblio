@@ -88,7 +88,7 @@ object AvatarView {
         if (preloadedBitmap != null && !preloadedBitmap.isRecycled) {
             showBitmap(preloadedBitmap)
         } else if (avatarPath.isNotBlank() && loader != null) {
-            loader.bitmap(avatarPath) { bmp -> showBitmap(bmp) }
+            loader.bitmap(avatarPath, eager = true) { bmp -> showBitmap(bmp) }
         }
 
         // Crisp subtle ring on top of photo so highlighted/own avatars retain their border
