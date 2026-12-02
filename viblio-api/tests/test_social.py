@@ -33,7 +33,7 @@ def test_directory_contains_only_names_and_requires_friend_acceptance(api):
     # Query keeps this test independent of users created by the rest of the suite.
     query='?q='+b['user']['username']
     listing=get(api,a,'/v1/friends/people'+query)
-    assert listing['items']==[dict(id=b['user']['id'],username=b['user']['username'],relationship='none')]
+    assert listing['items']==[dict(id=b['user']['id'],username=b['user']['username'],avatar='',relationship='none')]
     assert 'email' not in str(listing) and 'library' not in str(listing)
     call(api,a,'/v1/friends/requests',{'username':b['user']['username']})
     assert get(api,a,'/v1/friends/people'+query)['items'][0]['relationship']=='outgoing'
