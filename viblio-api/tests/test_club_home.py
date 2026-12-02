@@ -259,11 +259,21 @@ def test_club_message_spoilers_and_reactions(api):
     assert res_a2['reactions']=={'counts':{'fire':1,'heart':1},'mine':'heart','total':2}
     call(api,a,rpath,{'reaction':'invalid'},'PUT',422)
     call(api,outsider,rpath,{'reaction':'clap'},'PUT',404)
+    # Verify all 16 club emotes are accepted and persisted
+    for emo in ('heart','clap','fire','book','laugh','wow','cry','think','mindblown','broken','love','angry','skull','eyes','star','hundred'):
+        rx_res=call(api,a,rpath,{'reaction':emo},'PUT')
+        assert rx_res['reactions']['mine']==emo
     cleared=call(api,a,rpath,method='DELETE')
     assert cleared['reactions']=={'counts':{'fire':1},'mine':None,'total':1}
-    # Listed message reflects persisted reactions
+    # Listed message and members include avatar field and club feed hides spoiler comment body
     refreshed=next(m for m in get(api,b,mpath)['items'] if m['id']==sp_id)
     assert refreshed['reactions']=={'counts':{'fire':1},'mine':'fire','total':1}
+    assert 'avatar' in refreshed
+    assert all('avatar' in mem for mem in get(api,b,f'/v1/clubs/{group}')['members'])
+    cfeed=get(api,b,f'/v1/clubs/{group}/feed')['items']
+    sp_feed=next(e for e in cfeed if e['id']==f'm:{sp_id}')
+    assert sp_feed['data']['has_spoiler'] is True and sp_feed['data']['body']=='' and 'avatar' in sp_feed['actor']
+
 
 
 

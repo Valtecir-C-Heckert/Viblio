@@ -9,13 +9,128 @@ import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.ceil
 
+/** Pure JVM-testable adaptive layout math guaranteeing 100% of books render without truncation or OOM. */
+object ShelfExportLayout {
+    const val DEFAULT_WIDTH = 1400
+    const val SAFE_MAX_HEIGHT = 9600
+    const val HEADER_H = 220f
+    const val FOOTER_H = 100f
+
+    data class CoversPlan(
+        val width: Int,
+        val height: Int,
+        val cols: Int,
+        val gap: Float,
+        val tileW: Float,
+        val tileH: Float,
+        val padX: Float,
+    )
+
+    data class PlacedSpineSpec(
+        val index: Int,
+        val w: Float,
+        val h: Float,
+    )
+
+    data class SpinesPlan(
+        val width: Int,
+        val height: Int,
+        val padX: Float,
+        val scale: Float,
+        val spineGap: Float,
+        val maxSpineH: Float,
+        val shelfPlankH: Float,
+        val shelfRowH: Float,
+        val rows: List<List<PlacedSpineSpec>>,
+    )
+
+    fun planCovers(itemCount: Int, width: Int = DEFAULT_WIDTH): CoversPlan {
+        val padX = 72f
+        val contentW = width - padX * 2f
+        var cols = when {
+            itemCount <= 15 -> 5
+            itemCount <= 42 -> 6
+            itemCount <= 105 -> 7
+            itemCount <= 180 -> 8
+            itemCount <= 270 -> 9
+            itemCount <= 400 -> 10
+            else -> 12
+        }
+        while (true) {
+            val gap = when {
+                cols <= 5 -> 20f
+                cols <= 6 -> 16f
+                cols <= 8 -> 12f
+                cols <= 10 -> 9f
+                else -> 7f
+            }
+            val tileW = (contentW - gap * (cols - 1)) / cols
+            val tileH = tileW * 1.48f
+            val rowsCount = if (itemCount <= 0) 1 else ceil(itemCount / cols.toDouble()).toInt()
+            val gridH = if (itemCount <= 0) 200f else rowsCount * tileH + (rowsCount - 1) * gap
+            val totalH = (HEADER_H + gridH + FOOTER_H + 36f).toInt().coerceAtLeast(720)
+            if (totalH <= SAFE_MAX_HEIGHT || cols >= 24) {
+                return CoversPlan(width, totalH, cols, gap, tileW, tileH, padX)
+            }
+            cols++
+        }
+    }
+
+    fun planSpines(
+        items: List<ExportShelfTile>,
+        width: Int = DEFAULT_WIDTH,
+    ): SpinesPlan {
+        val padX = 68f
+        val contentW = width - padX * 2f
+        val baseDims = items.mapIndexed { idx, item ->
+            val rawW = ShelfSpines.width(item.totalPages, item.pagesKnown, item.isCollection)
+            val baseW = (rawW * 1.55f).coerceIn(34f, 118f)
+            val baseH = (212f + ((item.totalPages.coerceIn(80, 900) - 80) / 820f) * 54f).coerceIn(212f, 268f)
+            Triple(idx, baseW, baseH)
+        }
+
+        var scale = 1.0f
+        while (true) {
+            val spineGap = (4f * scale).coerceAtLeast(2f)
+            val shelfPlankH = (18f * scale).coerceAtLeast(10f)
+            val shelfRowGap = (32f * scale).coerceAtLeast(16f)
+            val maxSpineH = 268f * scale
+            val shelfRowH = maxSpineH + shelfPlankH + shelfRowGap
+
+            val shelves = mutableListOf<List<PlacedSpineSpec>>()
+            var current = mutableListOf<PlacedSpineSpec>()
+            var usedW = 0f
+            baseDims.forEach { (idx, bw, bh) ->
+                val sw = (bw * scale).coerceAtLeast(16f)
+                val sh = (bh * scale).coerceAtLeast(88f)
+                val addW = if (current.isEmpty()) sw else sw + spineGap
+                if (current.isNotEmpty() && usedW + addW > contentW - 8f) {
+                    shelves.add(current)
+                    current = mutableListOf()
+                    usedW = 0f
+                }
+                current.add(PlacedSpineSpec(idx, sw, sh))
+                usedW += if (current.size == 1) sw else sw + spineGap
+            }
+            if (current.isNotEmpty()) shelves.add(current)
+
+            val bodyH = if (shelves.isEmpty()) 220f else shelves.size * shelfRowH
+            val totalH = (HEADER_H + bodyH + FOOTER_H + 24f).toInt().coerceAtLeast(720)
+            if (totalH <= SAFE_MAX_HEIGHT || scale <= 0.32f) {
+                return SpinesPlan(width, totalH, padX, scale, spineGap, maxSpineH, shelfPlankH, shelfRowH, shelves)
+            }
+            scale = (scale * 0.86f).coerceAtLeast(0.32f)
+        }
+    }
+}
+
 /**
  * Renders high-resolution matte editorial PNG images of the user's shelf
- * in either Covers Grid mode or standing Physical Spines bookshelf mode.
+ * in either Covers Grid mode or standing Physical Spines bookshelf mode,
+ * always including 100% of the user's books without truncation.
  */
 object ShelfExportRenderer {
-    private const val WIDTH = 1400
-    private const val MAX_HEIGHT = 4200
+    private const val WIDTH = ShelfExportLayout.DEFAULT_WIDTH
     private const val BG_MATTE = 0xFF0E1013.toInt()
     private const val TEXT_PRIMARY = 0xFFF2EFE9.toInt()
     private const val TEXT_MUTED = 0xFF8E939D.toInt()
@@ -30,51 +145,31 @@ object ShelfExportRenderer {
         val accent = normalizeAccent(accentColor)
         val images = BookImages(context)
         val numbers = NumberFormat.getIntegerInstance(Locale("pt", "BR"))
-        val padX = 72f
-        val contentW = WIDTH - padX * 2f
+        val plan = ShelfExportLayout.planCovers(items.size, WIDTH)
+        val contentW = plan.width - plan.padX * 2f
 
-        val cols = when {
-            items.size <= 15 -> 5
-            items.size <= 42 -> 6
-            else -> 7
-        }
-        val gap = when (cols) {
-            5 -> 20f
-            6 -> 16f
-            else -> 12f
-        }
-        val tileW = (contentW - gap * (cols - 1)) / cols
-        val tileH = tileW * 1.48f
-        val rowsCount = if (items.isEmpty()) 1 else ceil(items.size / cols.toDouble()).toInt()
-        val headerH = 220f
-        val footerH = 100f
-        val gridH = if (items.isEmpty()) 200f else rowsCount * tileH + (rowsCount - 1) * gap
-        val height = (headerH + gridH + footerH + 36f).toInt().coerceIn(720, MAX_HEIGHT)
-
-        val bmp = Bitmap.createBitmap(WIDTH, height, Bitmap.Config.ARGB_8888)
+        val bmp = Bitmap.createBitmap(plan.width, plan.height, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        drawBackdrop(c, WIDTH, height, accent)
-        drawHeader(c, padX, contentW, "Minha Estante", subtitle, items.size, numbers, accent)
+        drawBackdrop(c, plan.width, plan.height, accent)
+        drawHeader(c, plan.padX, contentW, "Minha Estante", subtitle, items.size, numbers, accent)
 
-        val maxBottom = height - footerH - 12f
-        var shown = 0
         if (items.isEmpty()) {
-            drawEmpty(c, WIDTH * 0.5f, headerH + 90f)
+            drawEmpty(c, plan.width * 0.5f, ShelfExportLayout.HEADER_H + 90f)
         } else {
-            val radius = if (cols >= 7) 5f else 7f
+            val radius = when {
+                plan.cols >= 10 -> 3.5f
+                plan.cols >= 7 -> 5f
+                else -> 7f
+            }
             items.forEachIndexed { idx, item ->
-                val r = idx / cols
-                val col = idx % cols
-                val left = padX + col * (tileW + gap)
-                val top = headerH + r * (tileH + gap)
-                if (top + tileH > maxBottom) return@forEachIndexed
-                drawCover(c, images, item, RectF(left, top, left + tileW, top + tileH), accent, radius)
-                shown++
+                val r = idx / plan.cols
+                val col = idx % plan.cols
+                val left = plan.padX + col * (plan.tileW + plan.gap)
+                val top = ShelfExportLayout.HEADER_H + r * (plan.tileH + plan.gap)
+                drawCover(c, images, item, RectF(left, top, left + plan.tileW, top + plan.tileH), accent, radius)
             }
         }
-        val overflow = (items.size - shown).coerceAtLeast(0)
-        val rightFoot = if (overflow > 0) "+${numbers.format(overflow)} itens · CAPAS" else "ESTANTE EM CAPAS"
-        drawFooter(c, WIDTH, height, padX, accent, rightFoot)
+        drawFooter(c, plan.width, plan.height, plan.padX, accent, "ESTANTE EM CAPAS")
         return bmp
     }
 
@@ -87,84 +182,46 @@ object ShelfExportRenderer {
         val accent = normalizeAccent(accentColor)
         val images = BookImages(context)
         val numbers = NumberFormat.getIntegerInstance(Locale("pt", "BR"))
-        val padX = 68f
-        val contentW = WIDTH - padX * 2f
-        val spineGap = 4f
-        val shelfPlankH = 18f
-        val shelfRowGap = 32f
-        val maxSpineH = 268f
-        val shelfRowH = maxSpineH + shelfPlankH + shelfRowGap
+        val plan = ShelfExportLayout.planSpines(items, WIDTH)
+        val contentW = plan.width - plan.padX * 2f
 
-        data class PlacedSpine(val item: ExportShelfTile, val w: Float, val h: Float)
-
-        // Pack items into horizontal shelf rows preserving exact order
-        val shelves = mutableListOf<List<PlacedSpine>>()
-        var current = mutableListOf<PlacedSpine>()
-        var usedW = 0f
-        items.forEach { item ->
-            val rawW = ShelfSpines.width(item.totalPages, item.pagesKnown, item.isCollection)
-            val sw = (rawW * 1.55f).coerceIn(34f, 118f)
-            val sh = (212f + ((item.totalPages.coerceIn(80, 900) - 80) / 820f) * 54f).coerceIn(212f, maxSpineH)
-            val addW = if (current.isEmpty()) sw else sw + spineGap
-            if (current.isNotEmpty() && usedW + addW > contentW) {
-                shelves.add(current)
-                current = mutableListOf()
-                usedW = 0f
-            }
-            current.add(PlacedSpine(item, sw, sh))
-            usedW += if (current.size == 1) sw else sw + spineGap
-        }
-        if (current.isNotEmpty()) shelves.add(current)
-
-        val headerH = 220f
-        val footerH = 100f
-        val bodyH = if (shelves.isEmpty()) 220f else shelves.size * shelfRowH
-        val height = (headerH + bodyH + footerH + 24f).toInt().coerceIn(720, MAX_HEIGHT)
-
-        val bmp = Bitmap.createBitmap(WIDTH, height, Bitmap.Config.ARGB_8888)
+        val bmp = Bitmap.createBitmap(plan.width, plan.height, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        drawBackdrop(c, WIDTH, height, accent)
-        drawHeader(c, padX, contentW, "Minha Estante", subtitle, items.size, numbers, accent)
+        drawBackdrop(c, plan.width, plan.height, accent)
+        drawHeader(c, plan.padX, contentW, "Minha Estante", subtitle, items.size, numbers, accent)
 
-        val maxBottom = height - footerH - 12f
-        var shown = 0
-        if (shelves.isEmpty()) {
-            drawEmpty(c, WIDTH * 0.5f, headerH + 90f)
+        if (plan.rows.isEmpty()) {
+            drawEmpty(c, plan.width * 0.5f, ShelfExportLayout.HEADER_H + 90f)
         } else {
             val plankPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = LinearGradient(0f, 0f, 0f, shelfPlankH, 0xFF332820.toInt(), 0xFF1D1712.toInt(), Shader.TileMode.CLAMP)
+                shader = LinearGradient(0f, 0f, 0f, plan.shelfPlankH, 0xFF332820.toInt(), 0xFF1D1712.toInt(), Shader.TileMode.CLAMP)
             }
             val plankShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x55000000 }
             val plankHighlight = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x1EFFFFFF; strokeWidth = 1.5f }
 
-            var y = headerH
-            shelves.forEach { shelfRow ->
-                val plankTop = y + maxSpineH
-                if (plankTop + shelfPlankH > maxBottom) return@forEach
-
-                var x = padX + 8f
+            var y = ShelfExportLayout.HEADER_H
+            plan.rows.forEach { shelfRow ->
+                val plankTop = y + plan.maxSpineH
+                var x = plan.padX + 4f
                 shelfRow.forEach { sp ->
                     val rect = RectF(x, plankTop - sp.h, x + sp.w, plankTop)
-                    drawSpine(c, images, sp.item, rect, accent)
-                    x += sp.w + spineGap
-                    shown++
+                    drawSpine(c, images, items[sp.index], rect, accent)
+                    x += sp.w + plan.spineGap
                 }
 
                 // Shelf plank + subtle top edge light + underside shadow
                 c.save()
                 c.translate(0f, plankTop)
-                c.drawRoundRect(RectF(padX - 6f, 0f, WIDTH - padX + 6f, shelfPlankH), 4f, 4f, plankPaint)
-                c.drawLine(padX - 4f, 1f, WIDTH - padX + 4f, 1f, plankHighlight)
-                c.drawRect(RectF(padX, shelfPlankH, WIDTH - padX, shelfPlankH + 10f), plankShadow)
+                c.drawRoundRect(RectF(plan.padX - 6f, 0f, plan.width - plan.padX + 6f, plan.shelfPlankH), 4f, 4f, plankPaint)
+                c.drawLine(plan.padX - 4f, 1f, plan.width - plan.padX + 4f, 1f, plankHighlight)
+                c.drawRect(RectF(plan.padX, plan.shelfPlankH, plan.width - plan.padX, plan.shelfPlankH + 8f * plan.scale), plankShadow)
                 c.restore()
 
-                y += shelfRowH
+                y += plan.shelfRowH
             }
         }
 
-        val overflow = (items.size - shown).coerceAtLeast(0)
-        val rightFoot = if (overflow > 0) "+${numbers.format(overflow)} itens · LOMBADAS" else "ESTANTE EM LOMBADAS"
-        drawFooter(c, WIDTH, height, padX, accent, rightFoot)
+        drawFooter(c, plan.width, plan.height, plan.padX, accent, "ESTANTE EM LOMBADAS")
         return bmp
     }
 

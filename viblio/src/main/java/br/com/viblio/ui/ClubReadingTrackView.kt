@@ -1,8 +1,11 @@
 package br.com.viblio.ui
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.view.View
 import br.com.centralcasa.ui.DisplayUi
@@ -11,6 +14,7 @@ data class ClubTrackMember(
     val monogram: String,
     val page: Long,
     val isMe: Boolean,
+    val avatarPath: String = "",
 )
 
 data class ClubTrackStage(
@@ -60,7 +64,26 @@ class ClubReadingTrackView(
     private val totalPages: Long,
     private val members: List<ClubTrackMember>,
     private val stages: List<ClubTrackStage>,
+    loader: FriendCoverLoader? = null,
 ) : View(context) {
+    private val avatars = mutableMapOf<String, Bitmap>()
+    private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val clipPath = Path()
+    private val dstRect = RectF()
+
+    init {
+        if (loader != null) {
+            members.map { it.avatarPath }.filter { it.isNotBlank() }.distinct().forEach { path ->
+                loader.bitmap(path) { bmp ->
+                    if (bmp != null && !bmp.isRecycled) {
+                        avatars[path] = bmp
+                        invalidate()
+                    }
+                }
+            }
+        }
+    }
+
     private val meRadius = ui.dp(13).toFloat()
     private val peerRadius = ui.dp(10).toFloat()
     private val padX = meRadius + ui.dp(4)
@@ -145,15 +168,27 @@ class ClubReadingTrackView(
             val cy = trackY + lane * ui.dp(5).toFloat()
             fillCircle.color = if (m.isMe) ui.accent else ui.surface
             canvas.drawCircle(cx, cy, r, fillCircle)
+
+            val bmp = m.avatarPath.takeIf { it.isNotBlank() }?.let { avatars[it] }?.takeIf { !it.isRecycled }
+            if (bmp != null) {
+                val save = canvas.save()
+                clipPath.reset()
+                clipPath.addCircle(cx, cy, r, Path.Direction.CW)
+                canvas.clipPath(clipPath)
+                dstRect.set(cx - r, cy - r, cx + r, cy + r)
+                canvas.drawBitmap(bmp, null, dstRect, bitmapPaint)
+                canvas.restoreToCount(save)
+            } else {
+                monoPaint.color = if (m.isMe) ui.background else ui.text
+                monoPaint.textSize = (if (m.isMe) 10.5f else 9f) * context.resources.displayMetrics.scaledDensity
+                monoPaint.typeface = Typeface.create(if (m.isMe) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
+                val fm = monoPaint.fontMetrics
+                val dy = -(fm.ascent + fm.descent) * 0.5f
+                canvas.drawText(m.monogram.take(1), cx, cy + dy, monoPaint)
+            }
+
             ringPaint.color = if (m.isMe) ui.text else ui.galleryHairline(200)
             canvas.drawCircle(cx, cy, r, ringPaint)
-
-            monoPaint.color = if (m.isMe) ui.background else ui.text
-            monoPaint.textSize = (if (m.isMe) 10.5f else 9f) * context.resources.displayMetrics.scaledDensity
-            monoPaint.typeface = Typeface.create(if (m.isMe) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
-            val fm = monoPaint.fontMetrics
-            val dy = -(fm.ascent + fm.descent) * 0.5f
-            canvas.drawText(m.monogram.take(1), cx, cy + dy, monoPaint)
         }
 
         members.forEachIndexed { i, m -> if (!m.isMe) drawMember(m, placements[i].first, placements[i].second) }

@@ -207,3 +207,45 @@ def test_friend_compare_returns_full_common_books_authors_and_ratings(api):
     for forbidden in ('PRIVATE A','PRIVATE B','Exclusivo de B','1.5'):
         assert forbidden not in cmp.text
 
+
+def test_user_avatar_upload_validation_propagation_and_delete(api):
+    a,b,outsider=setup(api);accept(api,a,b)
+    # Reject invalid / SVG payloads and anonymous access
+    assert api.put('/v1/me/avatar',content=b'<svg></svg>',headers={**headers(b),'Content-Type':'image/svg+xml'}).status_code==415
+    assert api.put('/v1/me/avatar',content=b'not-an-image',headers={**headers(b),'Content-Type':'image/jpeg'}).status_code==400
+    assert api.put('/v1/me/avatar',content=b'0'*(4*1024*1024+1),headers={**headers(b),'Content-Type':'image/jpeg'}).status_code==413
+    assert api.get('/v1/users/'+b['user']['id']+'/avatar').status_code==401
+    assert api.get('/v1/users/'+b['user']['id']+'/avatar',headers=headers(a)).status_code==404
+
+    # Upload rectangular RGBA PNG -> normalized 256x256 JPEG without EXIF
+    buf=io.BytesIO()
+    Image.new('RGBA',(400,200),(180,90,40,200)).save(buf,'PNG')
+    up=api.put('/v1/me/avatar',content=buf.getvalue(),headers={**headers(b),'Content-Type':'image/png'})
+    assert up.status_code==200,up.text
+    avatar_path=up.json()['avatar']
+    assert avatar_path.startswith('/v1/users/'+b['user']['id']+'/avatar?v=')
+    assert api.get('/v1/me',headers=headers(b)).json()['avatar']==avatar_path
+
+    # Fetch authenticated with matching ?v= returns private immutable JPEG 256x256
+    fetched=api.get(avatar_path,headers=headers(a))
+    assert fetched.status_code==200 and fetched.headers['content-type']=='image/jpeg'
+    assert 'private' in fetched.headers['cache-control'] and 'immutable' in fetched.headers['cache-control']
+    with Image.open(io.BytesIO(fetched.content)) as decoded:
+        assert decoded.size==(256,256) and decoded.format=='JPEG'
+    # Without ?v=, Cache-Control stays no-store; anonymous stays 401
+    assert api.get('/v1/users/'+b['user']['id']+'/avatar',headers=headers(a)).headers['cache-control']=='no-store'
+    assert api.get(avatar_path).status_code==401
+
+    # Propagates in /v1/friends, /v1/friends/people (directory), and /v1/friends/{id}/library
+    flist=api.get('/v1/friends',headers=headers(a)).json()['items']
+    assert next(f for f in flist if f['id']==b['user']['id'])['avatar']==avatar_path
+    people=api.get('/v1/friends/people',params={'q':b['user']['username']},headers=headers(outsider)).json()['items']
+    assert next(p for p in people if p['id']==b['user']['id'])['avatar']==avatar_path
+    assert api.get('/v1/friends/'+b['user']['id']+'/library',headers=headers(a)).json()['friend']['avatar']==avatar_path
+
+    # Deleting clears avatar everywhere and returns 404 on old URL
+    deleted=api.delete('/v1/me/avatar',headers=headers(b))
+    assert deleted.status_code==200 and deleted.json()['avatar']==''
+    assert api.get(avatar_path,headers=headers(a)).status_code==404
+
+

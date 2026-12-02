@@ -259,7 +259,14 @@ class ShelfExportDialog(
                         onSuccess = { (bmp, status, centerDesc) ->
                             if (bmp != null) {
                                 currentBitmap = bmp
-                                preview.setImageBitmap(bmp)
+                                val maxSide = maxOf(bmp.width, bmp.height)
+                                val displayBmp = if (maxSide > 2048) {
+                                    val ratio = 2048f / maxSide.toFloat()
+                                    val pw = (bmp.width * ratio).toInt().coerceAtLeast(1)
+                                    val ph = (bmp.height * ratio).toInt().coerceAtLeast(1)
+                                    Bitmap.createScaledBitmap(bmp, pw, ph, true)
+                                } else bmp
+                                preview.setImageBitmap(displayBmp)
                                 infoCenter.visibility = View.GONE
                             } else {
                                 infoCenter.visibility = View.VISIBLE

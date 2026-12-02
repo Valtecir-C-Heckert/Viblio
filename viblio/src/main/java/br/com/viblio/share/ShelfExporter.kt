@@ -47,57 +47,78 @@ object ShelfExporter {
             !b.archived && (b.collectionId.isBlank() || b.collectionId in activeCollIds)
         }
         val byCollection = activeBooks.filter { it.collectionId.isNotBlank() }.groupBy { it.collectionId }
-        val tiles = mutableListOf<ExportShelfTile>()
+
+        data class TopSlot(val id: String, val sortKey: String, val tiles: List<ExportShelfTile>)
+
+        fun bookTile(b: LibraryBook, fallbackCover: String = ""): ExportShelfTile = ExportShelfTile(
+            id = b.id,
+            title = b.title,
+            author = b.author,
+            cover = b.cover.ifBlank { fallbackCover },
+            spineImage = b.spineImage,
+            totalPages = b.totalPages,
+            pagesKnown = b.pagesKnown,
+            isCollection = false,
+            kind = b.kind,
+            bookFormat = b.bookFormat,
+        )
+
+        val slots = mutableListOf<TopSlot>()
 
         activeBooks
             .filter { it.collectionId.isBlank() }
             .filter { kindFilter == "all" || it.kind == kindFilter }
             .filter { formatFilter == null || it.bookFormat == formatFilter }
             .forEach { b ->
-                tiles.add(
-                    ExportShelfTile(
-                        id = b.id,
-                        title = b.title,
-                        author = b.author,
-                        cover = b.cover,
-                        spineImage = b.spineImage,
-                        totalPages = b.totalPages,
-                        pagesKnown = b.pagesKnown,
-                        isCollection = false,
-                        kind = b.kind,
-                        bookFormat = b.bookFormat,
-                    ),
-                )
+                slots.add(TopSlot(b.id, ShelfFilters.key(b.title), listOf(bookTile(b))))
             }
 
         activeColls
             .filter { kindFilter == "all" || it.kind == kindFilter }
             .forEach { c ->
-                val vols = byCollection[c.id].orEmpty()
-                if (formatFilter != null && vols.none { it.bookFormat == formatFilter }) return@forEach
-                val primary = vols.firstOrNull { it.sequenceNumber == 1 } ?: vols.firstOrNull()
-                val cover = c.cover.ifBlank { primary?.cover.orEmpty() }
-                tiles.add(
-                    ExportShelfTile(
-                        id = c.id,
-                        title = c.title,
-                        author = c.author,
-                        cover = cover,
-                        spineImage = "",
-                        totalPages = vols.sumOf { if (it.pagesKnown) it.totalPages else 180 }.coerceAtLeast(180),
-                        pagesKnown = true,
-                        isCollection = true,
-                        kind = c.kind,
-                        bookFormat = if (vols.isNotEmpty() && vols.all { it.bookFormat == "ebook" }) "ebook" else "physical",
-                    ),
-                )
+                val allVols = byCollection[c.id].orEmpty()
+                val matchingVols = allVols
+                    .filter { formatFilter == null || it.bookFormat == formatFilter }
+                    .sortedWith(
+                        compareBy<LibraryBook> { it.sequenceNumber ?: Int.MAX_VALUE }
+                            .thenBy { ShelfFilters.key(it.title) }
+                            .thenBy { it.id },
+                    )
+                if (matchingVols.isNotEmpty()) {
+                    slots.add(TopSlot(c.id, ShelfFilters.key(c.title), matchingVols.map { v -> bookTile(v, c.cover) }))
+                } else if (allVols.isEmpty() && formatFilter == null) {
+                    // Empty collection with no volumes yet: keep collection placeholder so nothing is lost
+                    slots.add(
+                        TopSlot(
+                            c.id,
+                            ShelfFilters.key(c.title),
+                            listOf(
+                                ExportShelfTile(
+                                    id = c.id,
+                                    title = c.title,
+                                    author = c.author,
+                                    cover = c.cover,
+                                    spineImage = "",
+                                    totalPages = 180,
+                                    pagesKnown = false,
+                                    isCollection = true,
+                                    kind = c.kind,
+                                    bookFormat = "physical",
+                                ),
+                            ),
+                        ),
+                    )
+                }
             }
 
-        val alpha = tiles.sortedWith(compareBy<ExportShelfTile> { ShelfFilters.key(it.title) }.thenBy { it.id })
-        if (manualOrder.isEmpty()) return alpha
-        val byId = alpha.associateBy { it.id }
-        val reconciled = ManualShelfOrder.reconcile(manualOrder, alpha.map { it.id })
-        return reconciled.mapNotNull(byId::get)
+        val alpha = slots.sortedWith(compareBy<TopSlot> { it.sortKey }.thenBy { it.id })
+        val orderedSlots = if (manualOrder.isEmpty()) {
+            alpha
+        } else {
+            val byId = alpha.associateBy { it.id }
+            ManualShelfOrder.reconcile(manualOrder, alpha.map { it.id }).mapNotNull(byId::get)
+        }
+        return orderedSlots.flatMap { it.tiles }
     }
 
     fun filterBooks(

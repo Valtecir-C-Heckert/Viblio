@@ -32,8 +32,35 @@ class AccountPanel(private val activity:Activity,private val ui:DisplayUi,privat
         if(accounts.signedIn){
             mode="login"
             form.remove("password");form.remove("invitation");form.remove("key")
-            ui.label(card,accounts.username.takeIf(String::isNotBlank)?.let {"@$it"} ?: accounts.email,19,bold=true)
-            if(accounts.username.isNotBlank())ui.label(card,accounts.email,12,ui.muted)
+            val profileRow=ui.row().apply {gravity=Gravity.CENTER_VERTICAL;setPadding(0,0,0,ui.dp(10))}
+            card.addView(profileRow,LinearLayout.LayoutParams(-1,-2))
+            val ownInitial=ClubFormatting.monogram(accounts.username.ifBlank {accounts.email},1)
+            val avHolder=AvatarView.addTo(
+                profileRow,activity,ui,ownInitial,"",null,
+                sizeDp=48,textSizeSp=17f,marginEndDp=12,circular=!ui.rectilinear,highlight=true,
+            )
+            avHolder.apply {
+                tag="account-avatar"
+                isFocusable=true
+                contentDescription="Foto de perfil"
+                setOnClickListener {openAvatarMenu()}
+            }
+            if(accounts.avatar.isNotBlank()){
+                accounts.loadOwnAvatar {bmp->
+                    if(bmp!=null && !bmp.isRecycled && avHolder.childCount>=2){
+                        val initialView=avHolder.getChildAt(0)
+                        val imgView=avHolder.getChildAt(1) as? ImageView
+                        imgView?.setImageBitmap(bmp)
+                        imgView?.visibility=android.view.View.VISIBLE
+                        initialView.visibility=android.view.View.INVISIBLE
+                    }
+                }
+            }
+            val identityCol=ui.column()
+            profileRow.addView(identityCol,LinearLayout.LayoutParams(0,-2,1f))
+            ui.label(identityCol,accounts.username.takeIf(String::isNotBlank)?.let {"@$it"} ?: accounts.email,19,bold=true)
+            if(accounts.username.isNotBlank())ui.label(identityCol,accounts.email,12,ui.muted)
+            ui.action(card,if(accounts.avatar.isBlank())"Adicionar foto de perfil" else "Alterar foto de perfil",onClick=::openAvatarMenu)
             ui.action(card,if(accounts.username.isBlank())"Definir nome de usuário" else "Editar nome de usuário",onClick=accounts::editUsername)
             ui.label(card,if(accounts.admin)"Administrador · testes por convite" else "Sua conta · estante visível a amigos aceitos",12,ui.muted)
             ui.label(card,accounts.status.ifBlank {if(accounts.linked)"Estante vinculada neste aparelho." else "Escolha como vincular sua Estante."},13,ui.muted).apply {setPadding(0,ui.dp(14),0,ui.dp(8))}
@@ -208,5 +235,25 @@ class AccountPanel(private val activity:Activity,private val ui:DisplayUi,privat
     private fun changeRemoved(id:String,collection:Boolean,delete:Boolean){
         val repo=LibraryRepository(activity);val result=runCatching {if(delete){if(collection)repo.deleteCollection(id) else repo.delete(id)}else repo.archive(id,collection,removed=false)};repo.close()
         result.fold({accounts.localChanged();changed();Toast.makeText(activity,if(delete)"Seus dados foram excluídos deste acervo." else "Item restaurado na Estante.",Toast.LENGTH_LONG).show()},{Toast.makeText(activity,it.message,Toast.LENGTH_LONG).show()})
+    }
+    private fun openAvatarMenu() {
+        val pickIntent={
+            runCatching {
+                val intent=android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                    type="image/*"
+                }
+                @Suppress("DEPRECATION")
+                activity.startActivityForResult(intent,950)
+            }.onFailure {Toast.makeText(activity,"Não foi possível abrir a galeria.",Toast.LENGTH_SHORT).show()}
+        }
+        if(accounts.avatar.isBlank()){
+            pickIntent()
+            return
+        }
+        AlertDialog.Builder(activity).setTitle("Foto de perfil").setItems(arrayOf("Escolher nova foto","Remover foto")) {_,idx->
+            if(idx==0) pickIntent()
+            else AlertDialog.Builder(activity).setTitle("Remover foto de perfil?").setPositiveButton("Remover") {_,_->accounts.deleteAvatar()}.setNegativeButton("Cancelar",null).show()
+        }.setNegativeButton("Cancelar",null).show()
     }
 }

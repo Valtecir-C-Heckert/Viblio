@@ -106,8 +106,9 @@ class BodyLimit:
         is_sync = path == '/v1/me/library/sync'
         is_media_put = method == 'PUT' and re.fullmatch(r'/v1/me/media/[a-f0-9]{64}', path) is not None
         is_media_check = method == 'POST' and path == '/v1/me/media/check'
-        is_upload = (path == '/v1/books' and method == 'POST') or is_media_put
-        limit = 24*1024*1024 if is_sync else MAX_UPLOAD if is_media_put else 64*1024 if is_media_check else MAX_BODY if is_upload else 16*1024
+        is_avatar_put = method == 'PUT' and path == '/v1/me/avatar'
+        is_upload = (path == '/v1/books' and method == 'POST') or is_media_put or is_avatar_put
+        limit = 24*1024*1024 if is_sync else 4*1024*1024 if is_avatar_put else MAX_UPLOAD if is_media_put else 64*1024 if is_media_check else MAX_BODY if is_upload else 16*1024
         if (is_sync or is_upload or is_media_check) and not headers.get(b'authorization', b'').startswith(b'Bearer '):
             await send({'type': 'http.response.start', 'status': 401, 'headers': [(b'content-type', b'application/json'), (b'www-authenticate', b'Bearer')]})
             return await send({'type': 'http.response.body', 'body': b'{"detail":"Autenticacao obrigatoria."}'})
@@ -219,8 +220,10 @@ def create_app(database_url=None, api_token=None, storage=None, public_url=None)
         if not credentials or not _token_eq(credentials.credentials, api_token):
             raise HTTPException(401, 'Chave de acesso inválida.', headers={'WWW-Authenticate': 'Bearer'})
     from .accounts import mount_accounts
+    from .avatars import mount_avatars
     from .personal_library import mount_library
-    lookup_user,current_user=mount_accounts(app,connect,api_token,catalog_source,limits)
+    lookup_user,current_user,public_user=mount_accounts(app,connect,api_token,catalog_source,limits)
+    mount_avatars(app,connect,storage,current_user,public_user)
     mount_library(app,connect,storage,current_user)
     from .friends import mount_friends
     mount_friends(app,connect,storage,current_user)

@@ -86,7 +86,7 @@ class FriendsPanel(private val activity:Activity,private val baseUi:DisplayUi,pr
     private val refreshTick=Runnable {refreshScheduled=false;refreshVisible();armRefresh()}
     private val colorRedraw=Runnable {colorRedrawScheduled=false;if(active && !closed)changed()}
     private fun armRefresh(){if(active && !closed && !refreshScheduled){refreshScheduled=true;handler.postDelayed(refreshTick,refreshDelay)}}
-    private var error="";private var friend:String?=null;private var friendName="";private var collection="";private var collectionName=""
+    private var error="";private var friend:String?=null;private var friendName="";private var friendAvatar="";private var collection="";private var collectionName=""
     private var kind="all";private var query="";private var username="";private var revision=0L;private var commonOnly=false
     private var cursor:String?=null;private var libraryCursor:Int?=null
     private var items=mutableListOf<JsonObject>();private var requests=emptyList<JsonObject>()
@@ -103,16 +103,17 @@ class FriendsPanel(private val activity:Activity,private val baseUi:DisplayUi,pr
     private fun encode(value:String)=URLEncoder.encode(value,"UTF-8")
     fun save(out:Bundle){out.putInt("friends.columns",columns);out.putString("friends.selected",friend);out.putString("friends.kind",kind);out.putString("friends.collection",collection);out.putString("friends.query",query);out.putBoolean("friends.commonOnly",commonOnly)}
     fun restore(state:Bundle?){columns=(state?.getInt("friends.columns",3) ?: 3).coerceIn(2,6);friend=state?.getString("friends.selected")?.let(::uuid);kind=state?.getString("friends.kind").takeIf {it in listOf("all","book","manga","comic")} ?: "all";collection=state?.getString("friends.collection").orEmpty().take(200);query=state?.getString("friends.query").orEmpty().take(80);commonOnly=state?.getBoolean("friends.commonOnly",false)==true}
-    fun hide(resetSelection:Boolean=false){infoDialog?.dismiss();infoDialog=null;if(resetSelection){friend=null;collection="";kind="all";query="";commonOnly=false};active=false;requestConnection?.cancel();requestConnection=null;refreshConnection?.cancel();refreshConnection=null;compareConnection?.cancel();compareConnection=null;compareLoading=false;compareEpoch++;if(resetSelection){compareData=null;compareFriendId=""};refreshing=false;refreshEpoch=-1;refreshScheduled=false;refreshDelay=30000L;colorRedrawScheduled=false;shelfGrid=null;readingBookId="";readingCover="";readingResolved=false;readingCursor=null;readingPages=0;generation++;busy=false;loaded=false;scheduled=false;refreshWanted=false;client?.cancel();if(sharedImages!=null)sharedImages.invoke()?.detach() else images?.detach();items.clear();requests=emptyList();friendName="";collectionName="";focusedInput=null;error="";handler.removeCallbacksAndMessages(null)}
+    fun hide(resetSelection:Boolean=false){infoDialog?.dismiss();infoDialog=null;if(resetSelection){friend=null;friendAvatar="";collection="";kind="all";query="";commonOnly=false};active=false;requestConnection?.cancel();requestConnection=null;refreshConnection?.cancel();refreshConnection=null;compareConnection?.cancel();compareConnection=null;compareLoading=false;compareEpoch++;if(resetSelection){compareData=null;compareFriendId=""};refreshing=false;refreshEpoch=-1;refreshScheduled=false;refreshDelay=30000L;colorRedrawScheduled=false;shelfGrid=null;readingBookId="";readingCover="";readingResolved=false;readingCursor=null;readingPages=0;generation++;busy=false;loaded=false;scheduled=false;refreshWanted=false;client?.cancel();if(sharedImages!=null)sharedImages.invoke()?.detach() else images?.detach();items.clear();requests=emptyList();friendName="";friendAvatar="";collectionName="";focusedInput=null;error="";handler.removeCallbacksAndMessages(null)}
     fun close(){hide();closed=true;friendColors.clear();identity="";images?.close();images=null;client?.close();client=null;clientIdentity="";worker.shutdownNow()}
     fun back():Boolean {
         if(friend==null)return false
         focusedInput=null
-        if(collection.isNotBlank()){collection="";collectionName=""}else {friend=null;friendName="";kind="all";query="";commonOnly=false;compareData=null;compareFriendId="";readingCover="";readingResolved=false;readingCursor=null;readingPages=0}
+        if(collection.isNotBlank()){collection="";collectionName=""}else {friend=null;friendName="";friendAvatar="";kind="all";query="";commonOnly=false;compareData=null;compareFriendId="";readingCover="";readingResolved=false;readingCursor=null;readingPages=0}
         reset();changed();return true
     }
-    fun openFriend(id:String,name:String){
+    fun openFriend(id:String,name:String,avatar:String=""){
         val valid=uuid(id) ?: return
+        friendAvatar=avatar
         focusedInput=null;friend=valid;friendName=name.take(32);readingCover="";readingBookId="";readingResolved=false;readingCursor=null;readingPages=0;collection="";kind="all";query="";commonOnly=false;compareData=null;compareFriendId=""
         reset()
     }
@@ -182,6 +183,7 @@ class FriendsPanel(private val activity:Activity,private val baseUi:DisplayUi,pr
             if(selected==null){requests=array(response,"requests",100);cursor=response.str("next_cursor").takeIf(String::isNotBlank)}
             else {
                 friendName=response.getAsJsonObject("friend")?.str("username").orEmpty().take(32)
+                friendAvatar=response.getAsJsonObject("friend")?.str("avatar").orEmpty()
                 revision=response.get("revision")?.asLong ?: 0L;libraryCursor=response.get("next_cursor")?.takeUnless {it.isJsonNull}?.asInt
                 collectionName=response.get("collection")?.takeUnless {it.isJsonNull}?.asJsonObject?.str("title").orEmpty()
             }
@@ -215,7 +217,7 @@ class FriendsPanel(private val activity:Activity,private val baseUi:DisplayUi,pr
             handler.post {
                 if(refreshEpoch==epoch){refreshing=false;refreshConnection=null}
                 if(closed || !active || generation!=epoch || identity!=profile || ownIdentity()!=profile || friend!=selected || Triple(kind,query,collection)!=filter)return@post
-                val previousItems=items;val previousRequests=requests;val previousMeta=listOf(readingBookId,readingCover,friendName,collectionName,cursor,libraryCursor,error)
+                val previousItems=items;val previousRequests=requests;val previousMeta=listOf(readingBookId,readingCover,friendName,friendAvatar,collectionName,cursor,libraryCursor,error)
                 response.fold({fresh->
                     refreshDelay=30000L;error=""
                     if(selected==null){items=fresh.rows.toMutableList();requests=fresh.requests;cursor=fresh.cursor}
@@ -225,6 +227,7 @@ class FriendsPanel(private val activity:Activity,private val baseUi:DisplayUi,pr
                             items=array(fresh.shelf,"items",40).toMutableList();revision=fresh.shelf.get("revision")?.asLong ?: 0L
                             libraryCursor=fresh.shelf.get("next_cursor")?.takeUnless {it.isJsonNull}?.asInt
                             friendName=fresh.shelf.getAsJsonObject("friend")?.str("username").orEmpty().take(32)
+                            friendAvatar=fresh.shelf.getAsJsonObject("friend")?.str("avatar").orEmpty()
                             collectionName=fresh.shelf.get("collection")?.takeUnless {it.isJsonNull}?.asJsonObject?.str("title").orEmpty()
                         }else fresh.current?.let {current->items=items.map {old->if(old.str("id")==current.str("id"))old.deepCopy().apply {current.entrySet().forEach {(key,value)->add(key,value.deepCopy())}}else old}.toMutableList()}
                     }
@@ -269,11 +272,17 @@ class FriendsPanel(private val activity:Activity,private val baseUi:DisplayUi,pr
         val gallery = br.com.centralcasa.data.LocalSettings(activity).galleryUiStyle()
         val myBooks=if(friend!=null && collection.isBlank()) ownBooks?.invoke().orEmpty() else emptyList()
         val commonMatches=if(friend!=null && collection.isBlank() && myBooks.isNotEmpty()) items.mapNotNull {it->FriendCommonBooks.findMatch(it,myBooks)?.let {mine->it to mine}} else emptyList()
-        val header=ui.row();if(!embedded || friend!=null)parent.addView(header)
+        val header=ui.row().apply {gravity=Gravity.CENTER_VERTICAL};if(!embedded || friend!=null)parent.addView(header)
         if(friend!=null)ui.icon(header,"back","Voltar aos amigos",44){back()}
+        if(friend!=null && collection.isBlank()){
+            AvatarView.addTo(
+                header,activity,ui,ClubFormatting.monogram(friendName.ifBlank {"A"},1),friendAvatar,coverLoader(),
+                sizeDp=30,textSizeSp=12f,marginEndDp=10,circular=gallery,highlight=false,
+            )
+        }
         ui.label(header,if(friend==null)(if(ui.rectilinear)"AMIGOS" else "Amigos") else if(collection.isNotBlank())collectionName.ifBlank {"Volumes"} else "@${friendName.ifBlank {"amigo"}}",30,bold=true).apply {typeface=Typeface.create("serif",if(ui.rectilinear)Typeface.NORMAL else Typeface.BOLD);layoutParams=LinearLayout.LayoutParams(0,-2,1f)}
         if(friend!=null)ui.icon(header,"more","Opções da amizade",40){
-            AlertDialog.Builder(activity).setItems(arrayOf("Remover amizade")){_,_->AlertDialog.Builder(activity).setTitle("Remover amizade?").setMessage("Vocês deixarão de ter acesso às estantes um do outro.").setPositiveButton("Remover"){_,_->val id=friend ?: return@setPositiveButton;request("/v1/friends/$id","DELETE"){friend=null;collection="";query="";kind="all";commonOnly=false;onActivityChanged?.invoke();reset();load()}}.setNegativeButton("Cancelar",null).show()}.show()
+            AlertDialog.Builder(activity).setItems(arrayOf("Remover amizade")){_,_->AlertDialog.Builder(activity).setTitle("Remover amizade?").setMessage("Vocês deixarão de ter acesso às estantes um do outro.").setPositiveButton("Remover"){_,_->val id=friend ?: return@setPositiveButton;request("/v1/friends/$id","DELETE"){friend=null;friendAvatar="";collection="";query="";kind="all";commonOnly=false;onActivityChanged?.invoke();reset();load()}}.setNegativeButton("Cancelar",null).show()}.show()
         }
         if(friend==null){
             if(onDiscover!=null){if(!embedded)ui.action(parent,"Adicionar amigos"){onDiscover.invoke()}.tag="friends-discover"}
@@ -350,7 +359,14 @@ class FriendsPanel(private val activity:Activity,private val baseUi:DisplayUi,pr
                     setPadding(ui.dp(16),ui.dp(14),ui.dp(16),ui.dp(14))
                     rows.addView(this,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(12)})
                 } else ui.panel(rows,12)
-                ui.label(card,"@${pending.str("username").take(32)}",16,bold=true)
+                val reqHead=ui.row().apply {gravity=Gravity.CENTER_VERTICAL;setPadding(0,0,0,ui.dp(6))}
+                card.addView(reqHead,LinearLayout.LayoutParams(-1,-2))
+                val reqUser=pending.str("username").take(32)
+                AvatarView.addTo(
+                    reqHead,activity,ui,ClubFormatting.monogram(reqUser,1),pending.str("avatar"),coverLoader(),
+                    sizeDp=32,textSizeSp=12f,marginEndDp=10,circular=gallery,
+                )
+                ui.label(reqHead,"@$reqUser",16,bold=true).layoutParams=LinearLayout.LayoutParams(0,-2,1f)
                 val controls=ui.row();card.addView(controls)
                 if(incoming)ui.action(controls,"Aceitar"){action("/v1/friends/$id/accept")}.apply {isEnabled=!busy;layoutParams=LinearLayout.LayoutParams(0,-2,1f);tag="friend-accept:$id"}
                 ui.action(controls,if(incoming)"Recusar" else "Cancelar pedido"){action("/v1/friends/$id","DELETE")}.apply {isEnabled=!busy;layoutParams=LinearLayout.LayoutParams(0,-2,1f)}
@@ -358,13 +374,15 @@ class FriendsPanel(private val activity:Activity,private val baseUi:DisplayUi,pr
             if(items.isNotEmpty() && !gallery) ui.label(rows,"Meus amigos",18,bold=true)
             items.forEachIndexed {idx,entry->val id=uuid(entry.str("id")) ?: return@forEachIndexed;val reading=entry.get("current")?.takeUnless {it.isJsonNull}?.asJsonObject
                 val path=reading?.str("cover").orEmpty()
+                val avPath=entry.str("avatar")
+                val uname=entry.str("username").take(32)
                 val rowUi=DisplayUi(activity).apply {scopedReadingColor(friendColors[path])}
                 coverLoader()?.color(path){color->if(!friendColors.containsKey(path) || friendColors[path]!=color){friendColors[path]=color;if(active && !colorRedrawScheduled){colorRedrawScheduled=true;handler.postDelayed(colorRedraw,180)}}}
                 if(gallery){
                     val card=ui.row().apply {
                         gravity=Gravity.CENTER_VERTICAL
                         setPadding(0,if(idx==0) ui.dp(6) else ui.dp(14),0,ui.dp(14))
-                        isFocusable=true;contentDescription="Estante de @${entry.str("username")}";tag="friend:$id"
+                        isFocusable=true;contentDescription="Estante de @$uname";tag="friend:$id"
                     }
                     rows.addView(card,LinearLayout.LayoutParams(-1,-2))
                     val img=ImageView(activity).apply {
@@ -379,11 +397,17 @@ class FriendsPanel(private val activity:Activity,private val baseUi:DisplayUi,pr
                     coverLoader()?.bind(img,path)
                     val labels=ui.column()
                     card.addView(labels,LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=ui.dp(10)})
-                    labels.addView(
-                        gText("@${entry.str("username").take(32)}",14f,ui.text,medium=true).apply {
+                    val nameRow=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
+                    labels.addView(nameRow,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(4)})
+                    AvatarView.addTo(
+                        nameRow,activity,ui,ClubFormatting.monogram(uname,1),avPath,coverLoader(),
+                        sizeDp=20,textSizeSp=9f,marginEndDp=6,circular=true,palette=rowUi,
+                    )
+                    nameRow.addView(
+                        gText("@$uname",14f,ui.text,medium=true).apply {
                             maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END
                         },
-                        LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(3)},
+                        LinearLayout.LayoutParams(0,-2,1f),
                     )
                     val bookTitle=reading?.str("title")?.take(500)?.takeIf(String::isNotBlank)
                     labels.addView(
@@ -410,21 +434,27 @@ class FriendsPanel(private val activity:Activity,private val baseUi:DisplayUi,pr
                         gText("›",18f,ui.muted),
                         LinearLayout.LayoutParams(-2,-2),
                     )
-                    card.setOnClickListener {focusedInput=null;friend=id;friendName=entry.str("username");readingCover=path;readingBookId=reading?.str("id").orEmpty();readingResolved=true;collection="";kind="all";query="";commonOnly=false;reset();load()}
+                    card.setOnClickListener {focusedInput=null;friend=id;friendName=uname;friendAvatar=avPath;readingCover=path;readingBookId=reading?.str("id").orEmpty();readingResolved=true;collection="";kind="all";query="";commonOnly=false;reset();load()}
                     if(idx<items.lastIndex){
                         rows.addView(View(activity).apply {setBackgroundColor(ui.galleryHairline(105))},LinearLayout.LayoutParams(-1,1))
                     }
                 }else {
-                    val card=ui.row().apply {background=rowUi.outlined();setPadding(ui.dp(12),ui.dp(12),ui.dp(12),ui.dp(12));isFocusable=true;contentDescription="Estante de @${entry.str("username")}";tag="friend:$id"};rows.addView(card,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(10)})
+                    val card=ui.row().apply {background=rowUi.outlined();setPadding(ui.dp(12),ui.dp(12),ui.dp(12),ui.dp(12));isFocusable=true;contentDescription="Estante de @$uname";tag="friend:$id"};rows.addView(card,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(10)})
                     cover(card,reading?.str("cover").orEmpty(),46,66)
                     val labels=ui.column();card.addView(labels,LinearLayout.LayoutParams(0,-2,1f))
-                    rowUi.label(labels,"@${entry.str("username").take(32)}",19,rowUi.accent,bold=true)
+                    val nameRow=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
+                    labels.addView(nameRow,LinearLayout.LayoutParams(-1,-2))
+                    AvatarView.addTo(
+                        nameRow,activity,ui,ClubFormatting.monogram(uname,1),avPath,coverLoader(),
+                        sizeDp=20,textSizeSp=9f,marginEndDp=6,circular=false,palette=rowUi,
+                    )
+                    rowUi.label(nameRow,"@$uname",19,rowUi.accent,bold=true).layoutParams=LinearLayout.LayoutParams(0,-2,1f)
                     ui.label(labels,reading?.str("title")?.take(500)?.takeIf(String::isNotBlank)?.let {"Lendo · $it"} ?: "Sem livro atual",12,ui.muted).apply {maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END}
                     reading?.get("page")?.takeUnless {it.isJsonNull}?.asInt?.let {page->
                         val total=reading.get("pages")?.takeUnless {it.isJsonNull}?.asInt
                         ui.label(labels,if(total!=null && total>0)"$page / $total páginas · ${(page.toLong()*100/total).coerceIn(0,100)}%" else "$page páginas",12,rowUi.accent).tag="friend-current-page:$id"
                     }
-                    card.setOnClickListener {focusedInput=null;friend=id;friendName=entry.str("username");readingCover=path;readingBookId=reading?.str("id").orEmpty();readingResolved=true;collection="";kind="all";query="";commonOnly=false;reset();load()}
+                    card.setOnClickListener {focusedInput=null;friend=id;friendName=uname;friendAvatar=avPath;readingCover=path;readingBookId=reading?.str("id").orEmpty();readingResolved=true;collection="";kind="all";query="";commonOnly=false;reset();load()}
                 }
             }
             if(loaded && !busy && error.isBlank() && items.isEmpty())ui.label(rows,"Nenhum amigo.",14,ui.muted)

@@ -10,11 +10,29 @@ import kotlin.math.roundToInt
  */
 internal object FeedGrouping {
     val REACTION_ORDER = listOf("heart", "clap", "fire", "book")
+    val CLUB_REACTION_ORDER = listOf(
+        "heart", "clap", "fire", "book",
+        "laugh", "wow", "cry", "think",
+        "mindblown", "broken", "love", "angry",
+        "skull", "eyes", "star", "hundred",
+    )
     fun reactionEmoji(key: String): String = when (key) {
+        "heart" -> "❤️"
         "clap" -> "👏"
         "fire" -> "🔥"
-        "heart" -> "❤️"
         "book" -> "📖"
+        "laugh" -> "😂"
+        "wow" -> "😮"
+        "cry" -> "😢"
+        "think" -> "🤔"
+        "mindblown" -> "🤯"
+        "broken" -> "💔"
+        "love" -> "😍"
+        "angry" -> "😡"
+        "skull" -> "💀"
+        "eyes" -> "👀"
+        "star" -> "⭐"
+        "hundred" -> "💯"
         else -> "👏"
     }
 
@@ -24,6 +42,7 @@ internal object FeedGrouping {
         val occurredAt: Long,
         val actorId: String,
         val actorUsername: String,
+        val actorAvatar: String = "",
         val book: JsonObject,
         val bookId: String,
         val hasAdded: Boolean,
@@ -171,6 +190,7 @@ internal object FeedGrouping {
                     occurredAt = whenMs,
                     actorId = actor.str("id"),
                     actorUsername = actor.str("username"),
+                    actorAvatar = actor.str("avatar"),
                     book = book,
                     bookId = book.str("id"),
                     hasAdded = hasAdded,

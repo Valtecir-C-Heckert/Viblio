@@ -42,6 +42,9 @@ def is_private_cover_get(path, method):
         or (path.startswith('/v1/clubs/') and (path.endswith('/cover') or path.endswith('/library-cover')))
     )
 
+def is_avatar_get(path, method):
+    return method == 'GET' and re.fullmatch(r'/v1/users/[a-fA-F0-9-]{32,36}/avatar', path) is not None
+
 class RateLimits:
     def __init__(self, maximum=8192, clock=time.monotonic):
         self.maximum=maximum; self.clock=clock; self.buckets=OrderedDict(); self.lock=threading.Lock()
@@ -57,6 +60,8 @@ class RateLimits:
         path=request.url.path
         group,limit=(
             ('club-live',12) if is_discussion_stream(path,request.method)
+            else ('avatar-read',240) if is_avatar_get(path,request.method)
+            else ('avatar-write',20) if path=='/v1/me/avatar' and request.method!='GET'
             else ('friend-cover',240) if is_private_cover_get(path,request.method)
             else ('club-write',30) if path.startswith('/v1/clubs') and request.method!='GET'
             else ('clubs',60) if path.startswith('/v1/clubs')
@@ -85,7 +90,7 @@ class SecurityGate:
         path=scope.get('path','');raw_peer=(scope.get('client') or ('local',0))[0]
         peer=client_peer(raw_peer, scope.get('headers', []))
         stream=is_discussion_stream(path,scope['method'])
-        cover_get=is_private_cover_get(path,scope['method'])
+        cover_get=is_private_cover_get(path,scope['method']) or is_avatar_get(path,scope['method'])
         group,limit=('live',120) if stream else ('auth',120) if path.startswith('/v1/auth/') else ('read',600) if cover_get else ('bulk',120) if path.startswith(('/v1/friends','/v1/clubs')) else ('bulk',60) if path.endswith('/library/sync') or (path=='/v1/books' and scope['method']=='POST') else ('read',600)
         key=hashlib.sha256(peer.encode()).hexdigest()
         async def reject(status,message):
@@ -105,8 +110,8 @@ class SecurityGate:
                 if message['type']=='http.response.start':
                     values=list(message.get('headers',[]))
                     # Includes errors and gzip snapshots. Private responses never enter shared caches;
-                    # content-addressed /v1/me/media/ GET keeps its own private immutable header.
-                    is_private_media_get = scope['method']=='GET' and path.startswith('/v1/me/media/') and message.get('status')==200
+                    # content-addressed /v1/me/media/ and versioned avatar GET keep their own private header.
+                    is_private_media_get = scope['method']=='GET' and (path.startswith('/v1/me/media/') or is_avatar_get(path,scope['method'])) and message.get('status')==200
                     if not path.startswith(('/covers/','/v1/covers/')) and not is_private_media_get:
                         values=[(k,v) for k,v in values if k.lower()!=b'cache-control']
                         values.extend([(b'cache-control',b'no-store'),(b'pragma',b'no-cache')])

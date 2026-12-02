@@ -69,12 +69,13 @@ SESSION_RENEW_WINDOW = timedelta(days=89)
 
 def mount_accounts(app,connect,install_key,source,limits):
     from .security import client_peer
+    from .avatars import avatar_url
     bearer=HTTPBearer(auto_error=False)
     def lookup(token,request=None):
         if not token or len(token)>200: raise HTTPException(401,'Entre novamente para acessar sua conta.')
         token_hash=digest(token)
         with connect() as db:
-            user=db.execute('SELECT u.id,u.email,u.is_admin,u.username,s.expires_at FROM public.viblio_users u JOIN public.viblio_sessions s ON s.user_id=u.id WHERE s.token_hash=%s AND s.expires_at>now()',(token_hash,)).fetchone()
+            user=db.execute('SELECT u.id,u.email,u.is_admin,u.username,u.avatar_hash,s.expires_at FROM public.viblio_users u JOIN public.viblio_sessions s ON s.user_id=u.id WHERE s.token_hash=%s AND s.expires_at>now()',(token_hash,)).fetchone()
             if not user: raise HTTPException(401,'Sua sessão expirou. Entre novamente; a Estante local está preservada.')
             now_utc=datetime.now(timezone.utc)
             if user['expires_at']<now_utc+SESSION_RENEW_WINDOW:
@@ -87,7 +88,7 @@ def mount_accounts(app,connect,install_key,source,limits):
         return user
     def installation(credentials:Annotated[HTTPAuthorizationCredentials|None,Depends(bearer)]):
         if not credentials or not _token_matches(credentials.credentials,install_key):raise HTTPException(401,'Chave da instalação inválida.')
-    def public(user):return dict(id=str(user['id']),email=user['email'],admin=user['is_admin'],server_id=source,username=user.get('username'))
+    def public(user):return dict(id=str(user['id']),email=user['email'],admin=user['is_admin'],server_id=source,username=user.get('username'),avatar=avatar_url(user['id'],user.get('avatar_hash')))
     def session(db,user):
         token=secrets.token_urlsafe(32)
         db.execute('DELETE FROM public.viblio_sessions WHERE expires_at<now()')
@@ -106,14 +107,14 @@ def mount_accounts(app,connect,install_key,source,limits):
     @app.get('/v1/auth/info')
     def info():
         with connect() as db:ready=db.execute('SELECT EXISTS(SELECT 1 FROM public.viblio_users) AS ready').fetchone()['ready']
-        return dict(api_version=12,account_api=1,username_login=True,friends_api=1,feed_api=2,social_summary_api=1,clubs_api=4,club_events_api=1,recommendations_api=2,wishlist_api=1,search_api=2,server_id=source,initialized=ready,registration='invitation')
+        return dict(api_version=12,account_api=1,avatar_api=1,username_login=True,friends_api=1,feed_api=2,social_summary_api=1,clubs_api=4,club_reactions_count=16,club_events_api=1,recommendations_api=2,wishlist_api=1,search_api=2,server_id=source,initialized=ready,registration='invitation')
     @app.post('/v1/auth/bootstrap',dependencies=[Depends(installation)])
     def bootstrap(body:Login):
         hashed=password_hash(body.password)
         with connect() as db:
             db.execute("SELECT pg_advisory_xact_lock(hashtextextended('viblio-first-account',0))")
             if db.execute('SELECT 1 FROM public.viblio_users LIMIT 1').fetchone():raise HTTPException(409,'A conta administradora já foi criada. Use um convite.')
-            user=db.execute('INSERT INTO public.viblio_users(id,email,password_hash,is_admin,username) VALUES (%s,%s,%s,true,%s) RETURNING id,email,is_admin,username',(uuid.uuid4(),body.email,hashed,body.username)).fetchone()
+            user=db.execute('INSERT INTO public.viblio_users(id,email,password_hash,is_admin,username) VALUES (%s,%s,%s,true,%s) RETURNING id,email,is_admin,username,avatar_hash',(uuid.uuid4(),body.email,hashed,body.username)).fetchone()
             return session(db,user)
     @app.post('/v1/auth/register')
     def register(body:Register,request:Request):
@@ -123,7 +124,7 @@ def mount_accounts(app,connect,install_key,source,limits):
                 invite=db.execute('SELECT * FROM public.viblio_invites WHERE token_hash=%s FOR UPDATE',(digest(body.invitation),)).fetchone()
                 if not invite or invite['revoked'] or invite['used_by'] or invite['expires_at']<=datetime.now(timezone.utc):raise HTTPException(400,'Convite inválido, expirado ou já utilizado.')
                 hashed=password_hash(body.password)
-                user=db.execute('INSERT INTO public.viblio_users(id,email,password_hash,username) VALUES (%s,%s,%s,%s) RETURNING id,email,is_admin,username',(uuid.uuid4(),body.email,hashed,body.username)).fetchone()
+                user=db.execute('INSERT INTO public.viblio_users(id,email,password_hash,username) VALUES (%s,%s,%s,%s) RETURNING id,email,is_admin,username,avatar_hash',(uuid.uuid4(),body.email,hashed,body.username)).fetchone()
                 db.execute('UPDATE public.viblio_invites SET used_by=%s,used_at=now() WHERE id=%s',(user['id'],invite['id']))
                 return session(db,user)
         except psycopg.errors.UniqueViolation:raise HTTPException(409,'Nome de usuário ou e-mail já utilizado. Se já tem conta, use Entrar.') from None
@@ -131,7 +132,7 @@ def mount_accounts(app,connect,install_key,source,limits):
     def login(body:SignIn,request:Request):
         throttle(request,body.identifier,'login')
         with connect() as db:
-            user=db.execute('SELECT id,email,is_admin,username,password_hash FROM public.viblio_users WHERE email=%s OR lower(username)=%s',(body.identifier,body.identifier)).fetchone()
+            user=db.execute('SELECT id,email,is_admin,username,avatar_hash,password_hash FROM public.viblio_users WHERE email=%s OR lower(username)=%s',(body.identifier,body.identifier)).fetchone()
             dummy='scrypt$32768$MDAwMDAwMDAwMDAwMDAwMA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
             matched=password_matches(body.password,user['password_hash'] if user else dummy)
             if not user or not matched:raise HTTPException(401,'Usuário, e-mail ou senha inválidos.')
@@ -142,7 +143,7 @@ def mount_accounts(app,connect,install_key,source,limits):
     def update_name(body:Username,user=Depends(current)):
         try:
             with connect() as db:
-                updated=db.execute('UPDATE public.viblio_users SET username=%s WHERE id=%s RETURNING id,email,is_admin,username',(body.username,user['id'])).fetchone()
+                updated=db.execute('UPDATE public.viblio_users SET username=%s WHERE id=%s RETURNING id,email,is_admin,username,avatar_hash',(body.username,user['id'])).fetchone()
                 return public(updated)
         except psycopg.errors.UniqueViolation:raise HTTPException(409,'Esse nome de usuário já está em uso.') from None
     @app.post('/v1/auth/logout')
@@ -183,7 +184,7 @@ def mount_accounts(app,connect,install_key,source,limits):
             row=db.execute('SELECT user_id FROM public.viblio_recovery WHERE token_hash=%s AND expires_at>now() FOR UPDATE',(digest(body.code),)).fetchone()
             if not row:raise HTTPException(400,'Código de recuperação inválido ou expirado.')
             hashed=password_hash(body.password)
-            user=db.execute('UPDATE public.viblio_users SET password_hash=%s WHERE id=%s RETURNING id,email,is_admin,username',(hashed,row['user_id'])).fetchone()
+            user=db.execute('UPDATE public.viblio_users SET password_hash=%s WHERE id=%s RETURNING id,email,is_admin,username,avatar_hash',(hashed,row['user_id'])).fetchone()
             db.execute('DELETE FROM public.viblio_sessions WHERE user_id=%s',(user['id'],));db.execute('DELETE FROM public.viblio_recovery WHERE user_id=%s',(user['id'],))
             return session(db,user)
-    return lookup,current
+    return lookup,current,public

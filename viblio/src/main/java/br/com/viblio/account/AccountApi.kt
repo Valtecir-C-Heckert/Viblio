@@ -94,16 +94,35 @@ class AccountApi internal constructor(private val address:String,private val tok
     fun thumbnail(path:String):ByteArray {
         check(!closed){"Conexão encerrada."}
         val uri=java.net.URI(path)
-        require(path.length<=2048 && uri.scheme==null && uri.host==null && uri.fragment==null && uri.path.matches(Regex("/v1/(friends/[a-f0-9-]{36}/cover|clubs/[a-f0-9-]{36}/(?:proposals/[a-f0-9-]{36}/cover|library-cover))"))) {"Caminho de capa inválido."}
+        require(path.length<=2048 && uri.scheme==null && uri.host==null && uri.fragment==null && uri.path.matches(Regex("/v1/(friends/[a-f0-9-]{36}/cover|clubs/[a-f0-9-]{36}/(?:proposals/[a-f0-9-]{36}/cover|library-cover)|users/[a-f0-9-]{36}/avatar)"))) {"Caminho de imagem inválido."}
         val request=Request.Builder().url(address.trimEnd('/')+path).header("Authorization","Bearer $token").header("Cache-Control","no-store").build()
         return execute(picturesClient.newCall(request)) {response->
-            check(response.isSuccessful && response.header("Content-Type").orEmpty().startsWith("image/jpeg")){"Capa indisponível."}
+            check(response.isSuccessful && response.header("Content-Type").orEmpty().startsWith("image/jpeg")){"Imagem indisponível."}
             val output=ByteArrayOutputStream();requireNotNull(response.body).byteStream().use {input->
                 val buffer=ByteArray(8192)
-                while(true){val count=input.read(buffer);if(count<0)break;require(output.size()+count<=256*1024){"Capa acima do limite."};output.write(buffer,0,count)}
+                while(true){val count=input.read(buffer);if(count<0)break;require(output.size()+count<=256*1024){"Imagem acima do limite."};output.write(buffer,0,count)}
             };output.toByteArray()
         }
     }
+    fun uploadAvatar(jpegBytes:ByteArray):JsonObject {
+        check(!closed){"Conexão encerrada."}
+        require(jpegBytes.isNotEmpty() && jpegBytes.size<=4*1024*1024){"Envie uma foto de até 4 MB."}
+        val request=Request.Builder().url(address.trimEnd('/')+"/v1/me/avatar")
+            .header("Authorization","Bearer $token")
+            .header("Accept","application/json")
+            .put(jpegBytes.toRequestBody("image/jpeg".toMediaType())).build()
+        val scoped=client.newBuilder().callTimeout(30,TimeUnit.SECONDS).build()
+        return execute(scoped.newCall(request)) {response->
+            val text=response.body?.string().orEmpty()
+            val parsed=runCatching {JsonParser.parseString(text).asJsonObject}.getOrNull()
+            if(!response.isSuccessful){
+                val detail=parsed?.get("detail")?.takeIf {it.isJsonPrimitive}?.asString ?: "Não foi possível salvar a foto (HTTP ${response.code})."
+                throw AccountFailure(response.code,parsed ?: JsonObject(),detail)
+            }
+            parsed ?: throw java.io.IOException("Resposta inválida do servidor.")
+        }
+    }
+    fun deleteAvatar():JsonObject = call("/v1/me/avatar","DELETE",timeoutSeconds=30)
     fun checkMedia(hashes:List<String>):List<String> {
         check(!closed){"Conexão encerrada."}
         val clean=hashes.distinct().onEach {require(it.matches(SHA_HEX_RE)){"Identificador de mídia inválido."}}

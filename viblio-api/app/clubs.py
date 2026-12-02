@@ -11,6 +11,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.background import BackgroundTask
 from .live import DiscussionEvents
 from .accounts import digest
+from .avatars import avatar_url
 from pydantic import BaseModel,ConfigDict,Field,StrictBool,field_validator
 from PIL import Image
 from .personal_library import unpack,MAX_PACKED,read_image_bytes
@@ -61,7 +62,7 @@ class Message(Input):
         if not v.strip():raise ValueError('Escreva uma mensagem.')
         return v.strip()
 class MessageReaction(Input):
-    reaction:Literal['clap','fire','heart','book']
+    reaction:Literal['heart','clap','fire','book','laugh','wow','cry','think','mindblown','broken','love','angry','skull','eyes','star','hundred']
 
 def _message_reactions(db,message_ids,viewer_id):
     if not message_ids:return {}
@@ -144,7 +145,7 @@ def mount_clubs(app,connect,storage,current):
         except (OSError,ValueError,Image.DecompressionBombError):return None
     def info(db,c,u,r=None,lock=False):
         role=access(db,c,u,lock=lock);round=latest(db,c,r)
-        members=db.execute("""SELECT m.user_id id,u.username,m.role,m.status,
+        members=db.execute("""SELECT m.user_id id,u.username,u.avatar_hash,m.role,m.status,
             coalesce((live.book->>'currentPage')::int,p.page,0) page FROM public.viblio_club_members m
             JOIN public.viblio_users u ON u.id=m.user_id
             LEFT JOIN public.viblio_club_progress p ON p.round_id=%s AND p.user_id=m.user_id
@@ -169,7 +170,7 @@ def mount_clubs(app,connect,storage,current):
             LEFT JOIN public.viblio_club_stage_reads sr ON sr.stage_id=s.id AND sr.user_id=%s
             WHERE s.round_id=%s ORDER BY s.page_limit LIMIT 20""",(u,u,round['id'])).fetchall()
         history=db.execute('SELECT r.id,r.state,r.due_at,r.completed_at,b.title,b.author,b.cover IS NOT NULL has_cover,b.id proposal_id FROM public.viblio_club_rounds r LEFT JOIN public.viblio_club_proposals b ON b.id=r.selected_id WHERE r.club_id=%s ORDER BY r.created_at DESC LIMIT 100',(c,)).fetchall()
-        return dict(id=str(c),name=role['club_name'],role=role['role'],round=dict(id=str(round['id']),state=round['state'],selected_id=str(round['selected_id']) if round['selected_id'] else None,due_at=round['due_at'],started_at=round['started_at'],completed_at=round['completed_at']),members=[dict(id=str(m['id']),username=m['username'],role=m['role'],status=m['status'],page=m['page']) for m in members],proposals=[dict(id=str(p['id']),title=p['title'],author=p['author'],pages=p['pages'],proposed_by=p['proposed_by'] or '',votes=p['votes'],mine=p['mine'],cover=f"/v1/clubs/{c}/proposals/{p['id']}/cover" if p['has_cover'] else '',catalog_id=p['catalog_id'] or '',own_book_id=p['book_id'] if p['owner_id']==u else '') for p in proposals],stages=[dict(id=str(s['id']),page_limit=s['page_limit'],discuss_at=s['discuss_at'],is_open=s['is_open'],comments=s['comments'],unread=s['unread']) for s in stages],history=[dict(id=str(h['id']),state=h['state'],title=h['title'],author=h['author'],due_at=h['due_at'],completed_at=h['completed_at'],cover=f"/v1/clubs/{c}/proposals/{h['proposal_id']}/cover" if h['has_cover'] else '') for h in history])
+        return dict(id=str(c),name=role['club_name'],role=role['role'],round=dict(id=str(round['id']),state=round['state'],selected_id=str(round['selected_id']) if round['selected_id'] else None,due_at=round['due_at'],started_at=round['started_at'],completed_at=round['completed_at']),members=[dict(id=str(m['id']),username=m['username'],avatar=avatar_url(m['id'],m.get('avatar_hash')),role=m['role'],status=m['status'],page=m['page']) for m in members],proposals=[dict(id=str(p['id']),title=p['title'],author=p['author'],pages=p['pages'],proposed_by=p['proposed_by'] or '',votes=p['votes'],mine=p['mine'],cover=f"/v1/clubs/{c}/proposals/{p['id']}/cover" if p['has_cover'] else '',catalog_id=p['catalog_id'] or '',own_book_id=p['book_id'] if p['owner_id']==u else '') for p in proposals],stages=[dict(id=str(s['id']),page_limit=s['page_limit'],discuss_at=s['discuss_at'],is_open=s['is_open'],comments=s['comments'],unread=s['unread']) for s in stages],history=[dict(id=str(h['id']),state=h['state'],title=h['title'],author=h['author'],due_at=h['due_at'],completed_at=h['completed_at'],cover=f"/v1/clubs/{c}/proposals/{h['proposal_id']}/cover" if h['has_cover'] else '') for h in history])
     @app.get('/v1/clubs')
     def clubs(user=Depends(current)):
         with connect() as db:rows=db.execute("""SELECT c.id,c.name,m.role,m.status,r.state,r.due_at,
@@ -451,7 +452,7 @@ def mount_clubs(app,connect,storage,current):
         with connect() as db:
             r,role=discussion(db,c,identifier,user['id'],lock=False)
             if not r['opened']:raise HTTPException(403,'A discussão ainda não abriu.')
-            rows=db.execute("""SELECT m.id,m.user_id,u.username,m.body,m.sent_at,m.has_spoiler,
+            rows=db.execute("""SELECT m.id,m.user_id,u.username,u.avatar_hash,m.body,m.sent_at,m.has_spoiler,
                 p.id reply_id,pu.username reply_username,p.body reply_body,coalesce(p.has_spoiler,false) reply_has_spoiler
                 FROM public.viblio_club_messages m
                 JOIN public.viblio_users u ON u.id=m.user_id
@@ -469,7 +470,7 @@ def mount_clubs(app,connect,storage,current):
         return dict(
             stage=dict(id=str(identifier),page_limit=r['page_limit'],discuss_at=r['discuss_at'],is_open=r['opened']),
             items=[dict(
-                id=row['id'],user_id=str(row['user_id']),username=row['username'],body=row['body'],sent_at=row['sent_at'],
+                id=row['id'],user_id=str(row['user_id']),username=row['username'],avatar=avatar_url(row['user_id'],row.get('avatar_hash')),body=row['body'],sent_at=row['sent_at'],
                 has_spoiler=bool(row['has_spoiler']),
                 reactions=rx_map.get(int(row['id']),dict(counts={},mine=None,total=0)),
                 reply_to=_reply_obj(row),
@@ -596,15 +597,15 @@ def mount_clubs(app,connect,storage,current):
                         OR selected.catalog_id IS NOT NULL AND concat(e->>'catalogSource',':',e->>'catalogId')=selected.catalog_id AND (e->>'totalPages')::int=selected.pages)),
                 timeline AS (
                 SELECT concat('e:',e.id) key,e.created_at at,e.user_id,e.kind,e.data,NULL::uuid stage_id FROM public.viblio_club_events e WHERE e.round_id=%s
-                UNION ALL SELECT concat('m:',m.id),m.sent_at,m.user_id,'comment',jsonb_build_object('body',m.body,'page_limit',s.page_limit),s.id
+                UNION ALL SELECT concat('m:',m.id),m.sent_at,m.user_id,'comment',jsonb_build_object('body',CASE WHEN coalesce(m.has_spoiler,false) THEN '' ELSE m.body END,'has_spoiler',coalesce(m.has_spoiler,false),'page_limit',s.page_limit),s.id
                 FROM public.viblio_club_messages m JOIN public.viblio_club_stages s ON s.id=m.stage_id WHERE s.round_id=%s AND (s.is_open OR s.discuss_at<=now())
                 UNION ALL SELECT concat('a:',a.id),a.occurred_at,a.user_id,a.kind,a.data,NULL::uuid
                 FROM round_act a JOIN matched_books mb ON mb.user_id=a.user_id AND mb.book_id=a.book_id)
-                SELECT t.*,u.username FROM timeline t JOIN public.viblio_club_members member ON member.user_id=t.user_id AND member.club_id=%s AND member.status='active'
+                SELECT t.*,u.username,u.avatar_hash FROM timeline t JOIN public.viblio_club_members member ON member.user_id=t.user_id AND member.club_id=%s AND member.status='active'
                 JOIN public.viblio_users u ON u.id=t.user_id WHERE (%s::timestamptz IS NULL OR (t.at,t.key)<(%s,%s))
                 ORDER BY t.at DESC,t.key DESC LIMIT 41""",(c,r['started_at'] or r['created_at'],r['completed_at'],r['completed_at'],r['selected_id'],r['id'],r['id'],c,at,at,key)).fetchall()
         position=base64.urlsafe_b64encode((rows[39]['at'].isoformat()+'|'+rows[39]['key']).encode()).decode().rstrip('=') if len(rows)>40 else None
-        return dict(items=[dict(id=row['key'],actor=dict(id=str(row['user_id']),username=row['username']),kind=row['kind'],occurred_at=int(row['at'].timestamp()*1000),data=row['data'],stage_id=str(row['stage_id']) if row['stage_id'] else None) for row in rows[:40]],next_cursor=position)
+        return dict(items=[dict(id=row['key'],actor=dict(id=str(row['user_id']),username=row['username'],avatar=avatar_url(row['user_id'],row.get('avatar_hash'))),kind=row['kind'],occurred_at=int(row['at'].timestamp()*1000),data=row['data'],stage_id=str(row['stage_id']) if row['stage_id'] else None) for row in rows[:40]],next_cursor=position)
     @app.get('/v1/clubs/{c}/proposals/{identifier}/cover')
     def cover(c:uuid.UUID,identifier:uuid.UUID,user=Depends(current)):
         with connect() as db:

@@ -39,6 +39,7 @@ def prepare_database():
         db.execute(Path('migrations/015_feed_added.sql').read_text())
         db.execute(Path('migrations/017_feed_reactions.sql').read_text())
         db.execute(Path('migrations/018_club_comment_features.sql').read_text())
+        db.execute(Path('migrations/019_avatars_and_club_reactions.sql').read_text())
         for _ in range(2):
             for statement in Path('migrations/006_cover_groups.sql').read_text().split(';'):
                 if statement.strip():db.execute(statement)
@@ -57,6 +58,7 @@ def prepare_database():
         db.execute(Path('migrations/015_feed_added.sql').read_text())
         db.execute(Path('migrations/017_feed_reactions.sql').read_text())
         db.execute(Path('migrations/018_club_comment_features.sql').read_text())
+        db.execute(Path('migrations/019_avatars_and_club_reactions.sql').read_text())
         assert db.execute("SELECT titulo FROM valteca WHERE id=9007199254740993").fetchone()[0]=='O Temor do Sábio'
 @pytest.fixture
 def client(tmp_path):

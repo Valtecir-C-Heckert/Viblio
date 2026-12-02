@@ -137,14 +137,16 @@ def mount_activity(app,connect,current):
         return dict(enabled=True,mode='automatic')
     @app.get('/v1/friends/people')
     def people(cursor:uuid.UUID|None=None,q:str=Query('',max_length=32),user=Depends(current)):
+        from .avatars import avatar_url
         with connect() as db:
-            rows=db.execute('''SELECT u.id,u.username,f.status,f.requested_by FROM public.viblio_users u
+            rows=db.execute('''SELECT u.id,u.username,u.avatar_hash,f.status,f.requested_by FROM public.viblio_users u
                 LEFT JOIN public.viblio_friendships f ON f.user_low=least(u.id,%s) AND f.user_high=greatest(u.id,%s)
                 WHERE u.id<>%s AND u.username IS NOT NULL AND strpos(lower(u.username),lower(%s))>0
                 AND (%s::uuid IS NULL OR u.id>%s) ORDER BY u.id LIMIT 41''',(user['id'],user['id'],user['id'],q,cursor,cursor)).fetchall()
-        return dict(items=[dict(id=str(r['id']),username=r['username'],relationship='accepted' if r['status']=='accepted' else ('incoming' if r['requested_by']!=user['id'] else 'outgoing') if r['status']=='pending' else 'none') for r in rows[:40]],next_cursor=str(rows[39]['id']) if len(rows)>40 else None)
+        return dict(items=[dict(id=str(r['id']),username=r['username'],avatar=avatar_url(r['id'],r.get('avatar_hash')),relationship='accepted' if r['status']=='accepted' else ('incoming' if r['requested_by']!=user['id'] else 'outgoing') if r['status']=='pending' else 'none') for r in rows[:40]],next_cursor=str(rows[39]['id']) if len(rows)>40 else None)
     @app.get('/v1/friends/feed')
     def feed(cursor:str|None=Query(None,max_length=200),user=Depends(current)):
+        from .avatars import avatar_url
         position=decode_cursor(cursor) if cursor else None
         with connect() as db:
             friends=db.execute('''SELECT CASE WHEN user_low=%s THEN user_high ELSE user_low END id
@@ -152,7 +154,7 @@ def mount_activity(app,connect,current):
             friend_ids=[r['id'] for r in friends]
             visibility=db.execute('SELECT id FROM public.viblio_users WHERE id=ANY(%s::uuid[]) AND share_activity',(friend_ids,)).fetchall() if friend_ids else []
             actors=[r['id'] for r in visibility]+[user['id']]
-            rows=db.execute('''SELECT a.*,u.username FROM public.viblio_activity a
+            rows=db.execute('''SELECT a.*,u.username,u.avatar_hash FROM public.viblio_activity a
                 JOIN public.viblio_users u ON u.id=a.user_id AND (u.share_activity OR u.id=%s)
                 WHERE a.user_id=ANY(%s::uuid[]) AND a.occurred_at>=now()-interval '180 days'
                 AND (%s::timestamptz IS NULL OR (a.occurred_at,a.id)<(%s,%s))
@@ -194,7 +196,7 @@ def mount_activity(app,connect,current):
             rev,book=entry
             actor_name=r['username'] or ('' if r['user_id']==user['id'] else 'Leitor')
             rx=reactions_by_id.get(r['id'],dict(counts={},mine=None,total=0))
-            items.append(dict(id=str(r['id']),actor=dict(id=str(r['user_id']),username=actor_name),kind=r['kind'],occurred_at=int(r['occurred_at'].timestamp()*1000),book=project(book,r['user_id'],rev),reactions=rx,**r['data']))
+            items.append(dict(id=str(r['id']),actor=dict(id=str(r['user_id']),username=actor_name,avatar=avatar_url(r['user_id'],r.get('avatar_hash'))),kind=r['kind'],occurred_at=int(r['occurred_at'].timestamp()*1000),book=project(book,r['user_id'],rev),reactions=rx,**r['data']))
         return dict(items=items,next_cursor=encode_cursor(rows[39]) if len(rows)>40 else None,sharing=setting['share_activity'],visible_actor_ids=[str(a) for a in actors])
     @app.put('/v1/friends/feed/{activity_id}/reaction')
     def set_reaction(activity_id:uuid.UUID,body:ReactionBody,user=Depends(current)):

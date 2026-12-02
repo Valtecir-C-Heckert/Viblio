@@ -35,6 +35,9 @@ class AccountManager(private val activity:Activity,private val changed:()->Unit,
     val userId get()=session?.getAsJsonObject("user")?.get("id")?.takeUnless {it.isJsonNull}?.asString.orEmpty()
     val email get()=session?.getAsJsonObject("user")?.get("email")?.asString.orEmpty()
     val username get()=session?.getAsJsonObject("user")?.get("username")?.takeUnless {it.isJsonNull}?.asString.orEmpty()
+    val avatar get()=session?.getAsJsonObject("user")?.get("avatar")?.takeUnless {it.isJsonNull}?.asString.orEmpty()
+    @Volatile private var cachedOwnAvatarPath:String=""
+    @Volatile private var cachedOwnAvatarBitmap:android.graphics.Bitmap?=null
     val admin get()=session?.getAsJsonObject("user")?.get("admin")?.asBoolean==true
     val defaultAddress get()=br.com.viblio.ViblioServer.PUBLIC_API_URL
     val address get()=session?.get("address")?.asString ?: defaultAddress.ifBlank {config.getString("url","").orEmpty()}
@@ -172,6 +175,101 @@ class AccountManager(private val activity:Activity,private val changed:()->Unit,
                 }) {user->session?.add("user",user);session?.let {secret.save(it.toString())};status="Nome de usuário salvo.";changed()}
             }.setNegativeButton("Cancelar",null).show()
     }
+    fun loadOwnAvatar(done:(android.graphics.Bitmap?)->Unit) {
+        val path=avatar
+        if(!signedIn || path.isBlank()){done(null);return}
+        val cached=cachedOwnAvatarBitmap?.takeIf {!it.isRecycled}
+        if(cachedOwnAvatarPath==path && cached!=null){done(cached);return}
+        worker.execute {
+            val bmp=runCatching {
+                val client=api()
+                try {
+                    val bytes=client.thumbnail(path)
+                    android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size)
+                } finally {client.close()}
+            }.getOrNull()
+            handler.post {
+                if(closed){bmp?.recycle();return@post}
+                if(bmp!=null && avatar==path){
+                    cachedOwnAvatarPath=path;cachedOwnAvatarBitmap=bmp
+                    done(bmp)
+                }else {
+                    bmp?.recycle();done(null)
+                }
+            }
+        }
+    }
+    fun uploadAvatarFromUri(uri:android.net.Uri) {
+        if(!signedIn)return
+        work("Salvando foto de perfil…",action={
+            val jpeg=prepareAvatarJpeg(uri) ?: throw IllegalArgumentException("Não foi possível ler a imagem escolhida.")
+            val client=api()
+            try {
+                check(client.call("/v1/auth/info").get("avatar_api")?.asInt?.let {it>=1}==true){"Atualize a API do servidor para usar foto de perfil."}
+                client.uploadAvatar(jpeg)
+            } finally {client.close()}
+        }) {user->
+            cachedOwnAvatarPath="";cachedOwnAvatarBitmap=null
+            session?.add("user",user);session?.let {secret.save(it.toString())}
+            status="Foto de perfil atualizada."
+            onSyncUploaded?.invoke()
+            changed()
+        }
+    }
+    fun deleteAvatar() {
+        if(!signedIn)return
+        work("Removendo foto de perfil…",action={
+            val client=api()
+            try {client.deleteAvatar()} finally {client.close()}
+        }) {user->
+            cachedOwnAvatarPath="";cachedOwnAvatarBitmap=null
+            session?.add("user",user);session?.let {secret.save(it.toString())}
+            status="Foto de perfil removida."
+            onSyncUploaded?.invoke()
+            changed()
+        }
+    }
+    private fun prepareAvatarJpeg(uri:android.net.Uri):ByteArray? {
+        val resolver=activity.contentResolver
+        val bounds=android.graphics.BitmapFactory.Options().apply {inJustDecodeBounds=true}
+        resolver.openInputStream(uri)?.use {android.graphics.BitmapFactory.decodeStream(it,null,bounds)} ?: return null
+        if(bounds.outWidth<=0 || bounds.outHeight<=0)return null
+        var sample=1
+        val maxSide=maxOf(bounds.outWidth,bounds.outHeight)
+        while(maxSide/sample>1024)sample*=2
+        val decoded=resolver.openInputStream(uri)?.use {
+            android.graphics.BitmapFactory.decodeStream(it,null,android.graphics.BitmapFactory.Options().apply {inSampleSize=sample})
+        } ?: return null
+        val oriented=runCatching {
+            val orient=if(android.os.Build.VERSION.SDK_INT>=24){
+                resolver.openInputStream(uri)?.use {
+                    android.media.ExifInterface(it).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION,android.media.ExifInterface.ORIENTATION_NORMAL)
+                } ?: android.media.ExifInterface.ORIENTATION_NORMAL
+            }else android.media.ExifInterface.ORIENTATION_NORMAL
+            val m=android.graphics.Matrix()
+            when(orient){
+                android.media.ExifInterface.ORIENTATION_ROTATE_90->m.postRotate(90f)
+                android.media.ExifInterface.ORIENTATION_ROTATE_180->m.postRotate(180f)
+                android.media.ExifInterface.ORIENTATION_ROTATE_270->m.postRotate(270f)
+                android.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL->m.preScale(-1f,1f)
+                android.media.ExifInterface.ORIENTATION_FLIP_VERTICAL->m.preScale(1f,-1f)
+                else->return@runCatching decoded
+            }
+            android.graphics.Bitmap.createBitmap(decoded,0,0,decoded.width,decoded.height,m,true).also {if(it!==decoded)decoded.recycle()}
+        }.getOrDefault(decoded)
+        val side=minOf(oriented.width,oriented.height).coerceAtLeast(1)
+        val left=(oriented.width-side)/2
+        val top=(oriented.height-side)/2
+        val square=android.graphics.Bitmap.createBitmap(oriented,left,top,side,side)
+        if(square!==oriented)oriented.recycle()
+        val target=if(side>512){
+            android.graphics.Bitmap.createScaledBitmap(square,512,512,true).also {if(it!==square)square.recycle()}
+        }else square
+        val out=java.io.ByteArrayOutputStream()
+        target.compress(android.graphics.Bitmap.CompressFormat.JPEG,88,out)
+        target.recycle()
+        return out.toByteArray()
+    }
     fun link() {
         if(!signedIn)return
         if(!canReplace()){toast("Salve ou cancele o formulário antes de trocar a Estante.");return}
@@ -195,7 +293,7 @@ class AccountManager(private val activity:Activity,private val changed:()->Unit,
         AlertDialog.Builder(activity).setTitle("Sair da conta?").setMessage("A cópia local permanece guardada neste perfil. Entre novamente nessa conta para reabrir a Estante. Outras contas têm acervos separados.")
             .setPositiveButton("Sair") {_,_->
                 val client=api();worker.execute {runCatching {client.call("/v1/auth/logout","POST")}}
-                secret.clear();session=null;syncError=false;consecutiveFailures=0;retryAfter=0
+                secret.clear();session=null;cachedOwnAvatarPath="";cachedOwnAvatarBitmap=null;syncError=false;consecutiveFailures=0;retryAfter=0
                 br.com.viblio.ui.SocialCache(activity).clearAll()
                 br.com.viblio.reminder.SocialNotifier.clearState(activity)
                 LibraryProfiles.anonymous(activity);status="Sessão encerrada. Sua Estante continua guardada no perfil.";reloaded();changed()

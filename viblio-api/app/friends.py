@@ -77,15 +77,16 @@ def project(book,owner,revision,collection=False):
     return result
 
 def mount_friends(app,connect,storage,current):
+    from .avatars import avatar_url
     root=Path(storage)/'private-libraries'
     def allowed(db,actor,other):
         if actor==other:raise HTTPException(404,'Amigo não encontrado.')
         low,high=pair(actor,other)
         row=db.execute("SELECT status FROM public.viblio_friendships WHERE user_low=%s AND user_high=%s AND status='accepted' FOR SHARE",(low,high)).fetchone()
         if not row:raise HTTPException(404,'Amigo não encontrado ou amizade encerrada.')
-        user=db.execute('SELECT id,username FROM public.viblio_users WHERE id=%s',(other,)).fetchone()
+        user=db.execute('SELECT id,username,avatar_hash FROM public.viblio_users WHERE id=%s',(other,)).fetchone()
         if not user:raise HTTPException(404,'Amigo não encontrado.')
-        return dict(id=str(user['id']),username=user['username'] or 'Leitor')
+        return dict(id=str(user['id']),username=user['username'] or 'Leitor',avatar=avatar_url(user['id'],user.get('avatar_hash')))
     def lock_users(db,a,b):
         db.execute('SELECT id FROM public.viblio_users WHERE id IN (%s,%s) ORDER BY id FOR UPDATE',(a,b)).fetchall()
     def count(db,actor,status):
@@ -125,7 +126,7 @@ def mount_friends(app,connect,storage,current):
     @app.get('/v1/friends')
     def friends(cursor:uuid.UUID|None=None,user=Depends(current)):
         with connect() as db:
-            rows=db.execute("""SELECT u.id,u.username,s.revision,s.current FROM public.viblio_friendships f
+            rows=db.execute("""SELECT u.id,u.username,u.avatar_hash,s.revision,s.current FROM public.viblio_friendships f
                 JOIN public.viblio_users u ON u.id=CASE WHEN f.user_low=%s THEN f.user_high ELSE f.user_low END
                 LEFT JOIN LATERAL (SELECT b.revision,CASE WHEN nullif(b.snapshot->'library'->>'currentBookId','') IS NOT NULL THEN (SELECT jsonb_build_object('id',e->>'id','title',left(e->>'title',500),'author',left(e->>'author',200),'currentPage',coalesce(e->'currentPage','0'::jsonb),'totalPages',e->'totalPages','pagesKnown',coalesce(e->'pagesKnown','true'::jsonb),'readFinished',coalesce(e->'readFinished','false'::jsonb),'coverData',e ? 'coverData' AND e->'coverData'<>'""'::jsonb AND e->'coverData'<>jsonb_build_object('_cover_hash','e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'))
                     FROM jsonb_array_elements(b.snapshot->'library'->'books') e
@@ -134,7 +135,7 @@ def mount_friends(app,connect,storage,current):
                     FROM public.viblio_library_bases b WHERE b.user_id=u.id ORDER BY b.revision DESC LIMIT 1) s ON true
                 WHERE (f.user_low=%s OR f.user_high=%s) AND f.status='accepted' AND (%s::uuid IS NULL OR u.id>%s)
                 ORDER BY u.id LIMIT 31""",(user['id'],user['id'],user['id'],cursor,cursor)).fetchall()
-            requests=db.execute("""SELECT u.id,u.username,f.requested_by FROM public.viblio_friendships f
+            requests=db.execute("""SELECT u.id,u.username,u.avatar_hash,f.requested_by FROM public.viblio_friendships f
                 JOIN public.viblio_users u ON u.id=CASE WHEN f.user_low=%s THEN f.user_high ELSE f.user_low END
                 WHERE (f.user_low=%s OR f.user_high=%s) AND f.status='pending' ORDER BY f.created_at LIMIT 100""",(user['id'],user['id'],user['id'])).fetchall()
         result=[]
@@ -143,9 +144,9 @@ def mount_friends(app,connect,storage,current):
             if book:
                 view=project(book,row['id'],row['revision'])
                 reading={key:view[key] for key in ('id','title','author','cover','page','pages','complete')}
-            result.append(dict(id=str(row['id']),username=row['username'] or 'Leitor',current=reading))
+            result.append(dict(id=str(row['id']),username=row['username'] or 'Leitor',avatar=avatar_url(row['id'],row.get('avatar_hash')),current=reading))
         return dict(items=result,next_cursor=str(rows[29]['id']) if len(rows)>30 else None,
-                    requests=[dict(id=str(r['id']),username=r['username'] or 'Leitor',incoming=r['requested_by']!=user['id']) for r in requests])
+                    requests=[dict(id=str(r['id']),username=r['username'] or 'Leitor',avatar=avatar_url(r['id'],r.get('avatar_hash')),incoming=r['requested_by']!=user['id']) for r in requests])
     @app.get('/v1/friends/{other}/library')
     def library(other:uuid.UUID,kind:str=Query('all',pattern='^(all|book|manga|comic)$'),q:str=Query('',max_length=80),
                 collection_id:str=Query('',max_length=200),cursor:int=Query(0,ge=0,le=10000),revision:int|None=Query(None,ge=1),user=Depends(current)):

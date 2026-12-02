@@ -1020,6 +1020,13 @@ class ViblioActivity : Activity() {
             }
             return
         }
+        if(requestCode==950){
+            val uri=data?.data
+            if(resultCode==RESULT_OK && uri!=null && accounts.signedIn){
+                accounts.uploadAvatarFromUri(uri)
+            }
+            return
+        }
         library.onActivityResult(requestCode, resultCode, data)
     }
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
