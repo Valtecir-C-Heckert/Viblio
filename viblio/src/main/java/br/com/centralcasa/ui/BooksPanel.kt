@@ -39,7 +39,8 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
         val statusLabel: String = "Sincronizado",
         val isError: Boolean = false,
         val isPending: Boolean = false,
-        val isOffline: Boolean = false
+        val isOffline: Boolean = false,
+        val avatarBitmap: android.graphics.Bitmap? = null,
     )
     private val scopedUi = DisplayUi(activity)
     private var useScopedBookPalette = false
@@ -1464,19 +1465,21 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
             isFocusable = true
             setOnClickListener { dialog.dismiss(); accountAction() }
         }
-        val avatar = TextView(activity).apply {
-            text = badge.initial
-            gravity = Gravity.CENTER
-            textSize = 14f
-            setTextColor(palette.accent)
-            typeface = Typeface.create("serif", Typeface.BOLD)
-            background = android.graphics.drawable.GradientDrawable().apply {
-                shape = android.graphics.drawable.GradientDrawable.OVAL
-                setColor(palette.background)
-                setStroke(palette.dp(1).coerceAtLeast(1), palette.accent)
-            }
-        }
-        card.addView(avatar, LinearLayout.LayoutParams(palette.dp(36), palette.dp(36)).apply { marginEnd = palette.dp(12) })
+        br.com.viblio.ui.AvatarView.addTo(
+            card,
+            activity,
+            palette,
+            badge.initial,
+            "",
+            null,
+            sizeDp = 36,
+            textSizeSp = 14f,
+            marginEndDp = 12,
+            circular = true,
+            highlight = true,
+            palette = palette,
+            preloadedBitmap = badge.avatarBitmap,
+        )
         val texts = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         card.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
         palette.label(texts, badge.title, 14, palette.text, bold = true).apply {

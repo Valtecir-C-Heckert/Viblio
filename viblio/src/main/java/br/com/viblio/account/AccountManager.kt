@@ -86,7 +86,7 @@ class AccountManager(private val activity:Activity,private val changed:()->Unit,
                 observingNetwork=true
             }
         }
-        if(signedIn && !identityLoaded){identityLoaded=true;work("Atualizando conta…",modal=false,action={api().call("/v1/me")}) {user->session?.add("user",user);session?.let {secret.save(it.toString())};changed()}}
+        if(signedIn && !identityLoaded){identityLoaded=true;work("Atualizando conta…",modal=false,action={api().call("/v1/me")}) {user->session?.add("user",user);session?.let {secret.save(it.toString())};if(avatar.isNotBlank())loadOwnAvatar {};changed()}}
         handler.post(periodic)
     }
     fun stop(){
@@ -121,7 +121,7 @@ class AccountManager(private val activity:Activity,private val changed:()->Unit,
                 },{error->
                     val expiredSession=error is AccountFailure && error.code==401 && signedIn
                     if(expiredSession){
-                        secret.clear();session=null;syncError=false;consecutiveFailures=0;retryAfter=0
+                        secret.clear();session=null;cachedOwnAvatarPath="";cachedOwnAvatarBitmap=null;syncError=false;consecutiveFailures=0;retryAfter=0
                         br.com.viblio.ui.SocialCache(activity).clearAll()
                         br.com.viblio.reminder.SocialNotifier.clearState(activity)
                         LibraryProfiles.anonymous(activity);reloaded()
@@ -175,6 +175,12 @@ class AccountManager(private val activity:Activity,private val changed:()->Unit,
                 }) {user->session?.add("user",user);session?.let {secret.save(it.toString())};status="Nome de usuário salvo.";changed()}
             }.setNegativeButton("Cancelar",null).show()
     }
+    fun cachedOwnAvatar():android.graphics.Bitmap? {
+        val path=avatar
+        if(!signedIn || path.isBlank())return null
+        val cached=cachedOwnAvatarBitmap?.takeIf {!it.isRecycled}
+        return if(cachedOwnAvatarPath==path) cached else null
+    }
     fun loadOwnAvatar(done:(android.graphics.Bitmap?)->Unit) {
         val path=avatar
         if(!signedIn || path.isBlank()){done(null);return}
@@ -202,7 +208,7 @@ class AccountManager(private val activity:Activity,private val changed:()->Unit,
     fun uploadAvatarFromUri(uri:android.net.Uri) {
         if(!signedIn)return
         work("Salvando foto de perfil…",action={
-            val jpeg=prepareAvatarJpeg(uri) ?: throw IllegalArgumentException("Não foi possível ler a imagem escolhida.")
+            val jpeg=AvatarImagePrep.prepareJpeg(activity,uri) ?: throw IllegalArgumentException("Não foi possível ler a imagem escolhida.")
             val client=api()
             try {
                 check(client.call("/v1/auth/info").get("avatar_api")?.asInt?.let {it>=1}==true){"Atualize a API do servidor para usar foto de perfil."}
@@ -212,6 +218,7 @@ class AccountManager(private val activity:Activity,private val changed:()->Unit,
             cachedOwnAvatarPath="";cachedOwnAvatarBitmap=null
             session?.add("user",user);session?.let {secret.save(it.toString())}
             status="Foto de perfil atualizada."
+            loadOwnAvatar {}
             onSyncUploaded?.invoke()
             changed()
         }
@@ -228,47 +235,6 @@ class AccountManager(private val activity:Activity,private val changed:()->Unit,
             onSyncUploaded?.invoke()
             changed()
         }
-    }
-    private fun prepareAvatarJpeg(uri:android.net.Uri):ByteArray? {
-        val resolver=activity.contentResolver
-        val bounds=android.graphics.BitmapFactory.Options().apply {inJustDecodeBounds=true}
-        resolver.openInputStream(uri)?.use {android.graphics.BitmapFactory.decodeStream(it,null,bounds)} ?: return null
-        if(bounds.outWidth<=0 || bounds.outHeight<=0)return null
-        var sample=1
-        val maxSide=maxOf(bounds.outWidth,bounds.outHeight)
-        while(maxSide/sample>1024)sample*=2
-        val decoded=resolver.openInputStream(uri)?.use {
-            android.graphics.BitmapFactory.decodeStream(it,null,android.graphics.BitmapFactory.Options().apply {inSampleSize=sample})
-        } ?: return null
-        val oriented=runCatching {
-            val orient=if(android.os.Build.VERSION.SDK_INT>=24){
-                resolver.openInputStream(uri)?.use {
-                    android.media.ExifInterface(it).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION,android.media.ExifInterface.ORIENTATION_NORMAL)
-                } ?: android.media.ExifInterface.ORIENTATION_NORMAL
-            }else android.media.ExifInterface.ORIENTATION_NORMAL
-            val m=android.graphics.Matrix()
-            when(orient){
-                android.media.ExifInterface.ORIENTATION_ROTATE_90->m.postRotate(90f)
-                android.media.ExifInterface.ORIENTATION_ROTATE_180->m.postRotate(180f)
-                android.media.ExifInterface.ORIENTATION_ROTATE_270->m.postRotate(270f)
-                android.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL->m.preScale(-1f,1f)
-                android.media.ExifInterface.ORIENTATION_FLIP_VERTICAL->m.preScale(1f,-1f)
-                else->return@runCatching decoded
-            }
-            android.graphics.Bitmap.createBitmap(decoded,0,0,decoded.width,decoded.height,m,true).also {if(it!==decoded)decoded.recycle()}
-        }.getOrDefault(decoded)
-        val side=minOf(oriented.width,oriented.height).coerceAtLeast(1)
-        val left=(oriented.width-side)/2
-        val top=(oriented.height-side)/2
-        val square=android.graphics.Bitmap.createBitmap(oriented,left,top,side,side)
-        if(square!==oriented)oriented.recycle()
-        val target=if(side>512){
-            android.graphics.Bitmap.createScaledBitmap(square,512,512,true).also {if(it!==square)square.recycle()}
-        }else square
-        val out=java.io.ByteArrayOutputStream()
-        target.compress(android.graphics.Bitmap.CompressFormat.JPEG,88,out)
-        target.recycle()
-        return out.toByteArray()
     }
     fun link() {
         if(!signedIn)return

@@ -688,13 +688,16 @@ class ViblioActivity : Activity() {
         accountMenuBadge={
             val s=accounts.syncStatus()
             val initial=accounts.username.ifBlank {accounts.email}.firstOrNull()?.uppercaseChar()?.toString() ?: "V"
+            val ownBmp=accounts.cachedOwnAvatar()
+            if(ownBmp==null && accounts.signedIn && accounts.avatar.isNotBlank()) accounts.loadOwnAvatar {}
             BooksPanel.AccountMenuBadge(
-                title="Sua conta",
+                title=accounts.username.takeIf(String::isNotBlank)?.let {"@$it"} ?: "Sua conta",
                 initial=initial,
                 statusLabel=s.label,
                 isError=s.isError,
                 isPending=s.isPending,
-                isOffline=s.isOffline
+                isOffline=s.isOffline,
+                avatarBitmap=ownBmp,
             )
         }
         jsonAllowed={accounts.signedIn && accounts.admin};useGroupedReadingHistory=true;useContrastCoverBorders=true;useSpineLayout=true;useCollectionInventory=true;useAsyncShelfImages=true;useCoverProgressColor=true;useManualShelfOrder=true;usePersonalArchive=true;separateShelfStatistics=true;pinchStep=1.4
@@ -921,7 +924,7 @@ class ViblioActivity : Activity() {
     private fun applyBackground(theme:DisplayUi){
         val libraryVisible=tab=="shelf" && !needsLogin()
         val friendsVisible=tab=="friends" && !needsLogin()
-        val topGlow=(tab=="stats" || tab=="search") && !needsLogin() && br.com.centralcasa.data.LocalSettings(this).galleryUiStyle()
+        val topGlow=(tab=="stats" || tab=="search" || tab=="account") && !needsLogin() && br.com.centralcasa.data.LocalSettings(this).galleryUiStyle()
         val color=if(libraryVisible)library.detailBackgroundColor() ?: theme.background else theme.background
         val backdrop=when {
             libraryVisible->library.screenBackground()
@@ -1035,6 +1038,7 @@ class ViblioActivity : Activity() {
         if (requestCode == 935) {
             statistics?.onReminderPermissionResult(granted)
             library.onReminderPermissionResult(granted)
+            account.onReminderPermissionResult(granted)
         } else if (requestCode == 945) {
             if (granted && br.com.viblio.reminder.SocialNotifier.isEnabled(this)) {
                 br.com.viblio.reminder.SocialNotifier.schedule(this)
