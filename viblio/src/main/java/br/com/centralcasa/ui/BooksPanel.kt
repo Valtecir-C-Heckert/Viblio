@@ -566,7 +566,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
     }
     private fun bookPalette(book: LibraryBook?): DisplayUi {
         val coverColor = book?.cover?.takeIf(String::isNotBlank)?.let(images::coverColor)
-        if (coverColor == null && settings.galleryUiStyle()) return baseUi
+        if (coverColor == null && settings.galleryUiStyle() && book?.id != repository.currentId()) return baseUi
         return DisplayUi(activity).apply { scopedReadingColor(coverColor) }
     }
     fun displayTheme(): DisplayUi {
@@ -2699,7 +2699,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
     }
     /** Editorial "Galeria" style (Direction C) — driven by the book's cover palette. */
     private fun detailGallery(parent: LinearLayout, b: LibraryBook) {
-        val palette = if (repository.currentId() == b.id) ui else bookPalette(b)
+        val palette = bookPalette(b)
         val accent = palette.accent
         fun galleryText(
             value: CharSequence,
@@ -2914,7 +2914,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
             d != null && !ownSession -> pillAction("Abrir", accent, palette.background, darkRipple = true) { open(d.bookId) }
             ownSession && d!!.runningSince != null -> pillAction("Pausar", palette.tint(accent, 46), accent, strokeColor = accent, strokeDp = 1.5f) { attempt { pauseAndSaveReading(b) } }
             ownSession -> pillAction("Continuar", accent, palette.background, darkRipple = true) { attempt { repository.start(b.id); changed() } }
-            !b.complete -> pillAction("Ler", accent, palette.background, darkRipple = true) { attempt { repository.start(b.id); changed() } }
+            !b.complete -> pillAction("Ler", accent, palette.background, darkRipple = true) { attempt { if (repository.currentId() != b.id) onCurrentBookSelected?.invoke(); repository.start(b.id); changed() } }
             else -> pillAction("Concluído", palette.tint(accent, 36), accent, strokeColor = palette.galleryHairline(160)) { toast("Leitura concluída") }
         }
 

@@ -56,6 +56,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
     private var replyBanner:LinearLayout?=null;private var replyBannerLabel:TextView?=null
     private var composerSpoilerBox:LinearLayout?=null;private var composerSpoilerBtn:ImageView?=null
     private var animatedClubTrackKey:String=""
+    private var clubTrackAnimStartMs:Long=0L
     private var popReactionTag:String?=null
     private fun popReactionView(v:View){
         if(!animatorsEnabled())return
@@ -84,6 +85,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
     val canReplaceLibrary get()=draft.isBlank() && dialogs.isEmpty() && !busy
     val displayTheme get()=if(tab=="friends" && !people)friends.displayTheme else ui
     val isViewingClubs get()=tab=="clubs"
+    val isInsideClub get()=tab=="clubs" && !people && club!=null
     val hideNavigation get()=active && !closed && !people && tab=="clubs" && club!=null && stage!=null
     fun updateSocialSummary(summary:br.com.viblio.reminder.SocialSummary){
         if(socialSummary==summary)return
@@ -266,7 +268,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
     private fun trackedFloating(d:Dialog){dialogs.add(d);d.setOnDismissListener {dialogs.remove(d)};d.show();d.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))}
     private val tick=Runnable {scheduled=false;if(active && !closed && tab!="friends" && !people && clubPage!="books" && !busy && loaded && dialogs.isEmpty() && stage==null && SystemClock.elapsedRealtime()-editedAt>=3000){load(poll=true)};arm()}
     private fun arm(){if(active && !closed && !scheduled){scheduled=true;handler.postDelayed(tick,delay)}}
-    private fun reset(preserveClub:Boolean=false){stopLive();generation++;clubFeedEpoch++;requestConnection?.cancel();requestConnection=null;clubFeedConnection?.cancel();clubFeedConnection=null;clubFeedBusy=false;busy=false;loaded=false;error="";rows=emptyList();cursor=null;messageBefore=null;if(!preserveClub){animatedClubTrackKey="";data=JsonObject();clubFeed=emptyList();clubFeedCursor=null};if(images==null)images=api?.let {FriendCoverLoader(it::thumbnail)}}
+    private fun reset(preserveClub:Boolean=false){stopLive();generation++;clubFeedEpoch++;requestConnection?.cancel();requestConnection=null;clubFeedConnection?.cancel();clubFeedConnection=null;clubFeedBusy=false;busy=false;loaded=false;error="";rows=emptyList();cursor=null;messageBefore=null;if(!preserveClub){animatedClubTrackKey="";clubTrackAnimStartMs=0L;data=JsonObject();clubFeed=emptyList();clubFeedCursor=null};if(images==null)images=api?.let {FriendCoverLoader(it::thumbnail)}}
     private fun hydrateCacheIfEmpty(){
         if(rows.isNotEmpty() || people || identity.isBlank())return
         if(tab=="feed"){
@@ -288,7 +290,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
             if(active && !busy)load(poll=true) else loaded=false
         }
     }
-    fun hide(resetSelection:Boolean=false){active=false;animatedClubTrackKey="";popReactionTag=null;stopLive();clearBackdrop();generation++;clubFeedEpoch++;requestConnection?.cancel();requestConnection=null;clubFeedConnection?.cancel();clubFeedConnection=null;clubFeedBusy=false;busy=false;loaded=false;scheduled=false;coverRedrawScheduled=false;handler.removeCallbacksAndMessages(null);api?.cancel();images?.detach();dialogs.toList().forEach {it.dismiss()};dialogs.clear();rows=emptyList();data=JsonObject();friends.hide(resetSelection);if(resetSelection){club=null;stage=null;round=null;clubPage="home";people=false;inviteClub=null;draft="";replyToId=null;replyToUser="";invited.clear()}}
+    fun hide(resetSelection:Boolean=false){active=false;animatedClubTrackKey="";clubTrackAnimStartMs=0L;popReactionTag=null;stopLive();clearBackdrop();generation++;clubFeedEpoch++;requestConnection?.cancel();requestConnection=null;clubFeedConnection?.cancel();clubFeedConnection=null;clubFeedBusy=false;busy=false;loaded=false;scheduled=false;coverRedrawScheduled=false;handler.removeCallbacksAndMessages(null);api?.cancel();images?.detach();dialogs.toList().forEach {it.dismiss()};dialogs.clear();rows=emptyList();data=JsonObject();friends.hide(resetSelection);if(resetSelection){club=null;stage=null;round=null;clubPage="home";people=false;inviteClub=null;draft="";replyToId=null;replyToUser="";invited.clear()}}
     fun close(){hide();closed=true;clubSyncEpoch++;clubSyncConnection?.cancel();clubSyncConnection=null;pendingClubSyncBook=null;clubSyncApi?.close();clubSyncApi=null;clubSyncApiIdentity="";images?.close();images=null;feedColors.clear();identity="";api?.close();api=null;apiIdentity="";friends.close();worker.shutdownNow();liveWorker.shutdownNow();messagesWorker.shutdownNow();backdropWorker.shutdownNow();clubFeedWorker.shutdownNow();clubSyncWorker.shutdownNow();reactionWorker.shutdownNow()}
     fun markClubProgressSynced(bookId:String,page:Int){suppressClubSyncBookId=bookId;suppressClubSyncPage=page}
     fun retryPendingClubProgressSync(books:List<LibraryBook>){
@@ -1731,10 +1733,15 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
             ClubTrackStage(number=idx+1,pageLimit=s.n("page_limit"),isCurrent=idx==currentIdx)
         }
         val trackKey="${club.orEmpty()}:${r.s("id")}"
-        val shouldAnimateTrack=trackKey.isNotBlank() && trackKey!=animatedClubTrackKey
-        if(shouldAnimateTrack) animatedClubTrackKey=trackKey
+        val animStartMs=if(trackKey.isNotBlank()){
+            if(trackKey!=animatedClubTrackKey){
+                animatedClubTrackKey=trackKey
+                clubTrackAnimStartMs=SystemClock.uptimeMillis()+120L
+            }
+            clubTrackAnimStartMs
+        } else 0L
         root.addView(
-            ClubReadingTrackView(activity,ui,pages,trackMembers,trackStages,images,ownBitmap=accounts.cachedOwnAvatar(),animateEntry=shouldAnimateTrack),
+            ClubReadingTrackView(activity,ui,pages,trackMembers,trackStages,images,ownBitmap=accounts.cachedOwnAvatar(),animStartUptimeMs=animStartMs),
             LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(10)},
         )
 
