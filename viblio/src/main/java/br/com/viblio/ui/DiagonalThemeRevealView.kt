@@ -11,9 +11,13 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Shader
+import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.AccelerateDecelerateInterpolator
+
+internal fun animatorsEnabled(): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.O || ValueAnimator.areAnimatorsEnabled()
 
 /**
  * Transient full-screen overlay that sweeps the newly selected current-book palette
@@ -133,7 +137,7 @@ class DiagonalThemeRevealView private constructor(
 
     companion object {
         fun captureSnapshot(host: View): Bitmap? {
-            if (host.width <= 0 || host.height <= 0 || !ValueAnimator.areAnimatorsEnabled()) return null
+            if (host.width <= 0 || host.height <= 0 || !animatorsEnabled()) return null
             // Half-scale snapshot uses 4x less RAM and looks seamless during a 580ms diagonal wipe.
             val scale = if (host.width > 720 || host.height > 1280) 0.5f else 1f
             val bw = (host.width * scale).toInt().coerceAtLeast(1)
@@ -149,7 +153,7 @@ class DiagonalThemeRevealView private constructor(
 
         fun play(parent: ViewGroup, snapshot: Bitmap?, accentColor: Int) {
             if (snapshot == null || snapshot.isRecycled) return
-            if (!ValueAnimator.areAnimatorsEnabled() || !parent.isAttachedToWindow) {
+            if (!animatorsEnabled() || !parent.isAttachedToWindow) {
                 snapshot.recycle()
                 return
             }

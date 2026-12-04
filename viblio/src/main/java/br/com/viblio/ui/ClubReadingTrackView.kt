@@ -128,7 +128,7 @@ class ClubReadingTrackView(
     private val clipPath = Path()
     private val dstRect = RectF()
     private val hasPeers = members.any { !it.isMe }
-    private var entryProgress = if (animateEntry && android.animation.ValueAnimator.areAnimatorsEnabled()) 0f else 1f
+    private var entryProgress = if (animateEntry && animatorsEnabled()) 0f else 1f
     private var entryAnimator: android.animation.ValueAnimator? = null
 
     init {
@@ -151,7 +151,7 @@ class ClubReadingTrackView(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        if (animateEntry && entryProgress < 1f && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+        if (animateEntry && entryProgress < 1f && animatorsEnabled()) {
             entryAnimator?.cancel()
             entryAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = 580L

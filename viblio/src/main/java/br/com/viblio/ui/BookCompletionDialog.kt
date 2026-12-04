@@ -181,7 +181,7 @@ object BookCompletionDialog {
             setDimAmount(0.62f)
         }
 
-        if (ValueAnimator.areAnimatorsEnabled()) {
+        if (animatorsEnabled()) {
             coverFrame.alpha = 0f
             coverFrame.translationY = palette.dp(18).toFloat()
             coverFrame.scaleX = 0.92f
@@ -227,12 +227,12 @@ private class CompletionSealView(context: Context, accentColor: Int) : View(cont
     private val checkFull = Path()
     private val checkPart = Path()
     private val measure = PathMeasure()
-    private var progress = if (ValueAnimator.areAnimatorsEnabled()) 0f else 1f
+    private var progress = if (animatorsEnabled()) 0f else 1f
     private var animator: ValueAnimator? = null
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        if (!ValueAnimator.areAnimatorsEnabled()) {
+        if (!animatorsEnabled()) {
             progress = 1f
             return
         }
@@ -306,7 +306,7 @@ private class CompletionAuraView(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        if (!ValueAnimator.areAnimatorsEnabled()) return
+        if (!animatorsEnabled()) return
         animator?.cancel()
         animator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 3200L
@@ -347,7 +347,7 @@ private class CompletionAuraView(
         canvas.drawColor(surfaceColor)
         canvas.drawRect(0f, 0f, w, h, glowPaint)
 
-        if (!ValueAnimator.areAnimatorsEnabled()) return
+        if (!animatorsEnabled()) return
         val r = Color.red(accentColor)
         val g = Color.green(accentColor)
         val b = Color.blue(accentColor)

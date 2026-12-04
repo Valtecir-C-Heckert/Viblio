@@ -58,7 +58,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
     private var animatedClubTrackKey:String=""
     private var popReactionTag:String?=null
     private fun popReactionView(v:View){
-        if(!android.animation.ValueAnimator.areAnimatorsEnabled())return
+        if(!animatorsEnabled())return
         v.scaleX=0.86f;v.scaleY=0.86f
         v.animate().scaleX(1.22f).scaleY(1.22f).setDuration(110L)
             .withEndAction {
