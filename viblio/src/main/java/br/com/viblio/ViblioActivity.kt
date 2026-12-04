@@ -135,19 +135,28 @@ class ViblioActivity : Activity() {
         if(color==null)editor.remove("cover_color") else editor.putInt("cover_color",color)
         editor.apply()
     }
+    private var pendingThemeWave = false
     private fun updateReadingTheme(){
-        if(needsLogin()){themeBookKey=null;ui.readingColor(null);saveIntroCoverColor(null);return}
+        if(needsLogin()){themeBookKey=null;pendingThemeWave=false;ui.readingColor(null);saveIntroCoverColor(null);return}
         val source=library;val key=source.currentAppearanceKey()
-        if(key==themeBookKey)return
+        if(key==themeBookKey){pendingThemeWave=false;return}
         themeBookKey=key
+        val animateWave=pendingThemeWave
+        pendingThemeWave=false
         navigationCovers.execute {
             val color=runCatching {source.currentReadingColor()}.getOrNull()
             root.post {
                 if(!isDestroyed && library===source && themeBookKey==key && !needsLogin()){
+                    val snap=if(animateWave) br.com.viblio.ui.DiagonalThemeRevealView.captureSnapshot(root) else null
                     val changed=ui.readingColor(color)
                     saveIntroCoverColor(ui.accent)
                     introView?.updateCoverColor(ui.accent)
-                    if(changed)render()
+                    if(changed){
+                        render()
+                        if(snap!=null) br.com.viblio.ui.DiagonalThemeRevealView.play(root,snap,ui.accent)
+                    }else if(snap!=null && !snap.isRecycled){
+                        snap.recycle()
+                    }
                 }
             }
         }
@@ -677,6 +686,7 @@ class ViblioActivity : Activity() {
     }
     private fun makeLibrary()=BooksPanel(this,ui,{homeAssistant.changed();accounts.localChanged();syncShelfProgressToClubsIfChanged();refreshWidgetsAsync();if(tab=="shelf")render()}).apply {
         onAccount={switchTab("account")}
+        onCurrentBookSelected={pendingThemeWave=true}
         onDetailBack={
             val origin=returnFromDetailTab
             if(origin!=null){

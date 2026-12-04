@@ -94,6 +94,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
         panel.onPurchaseBookPicked(entryId,book,cycleId)
     }
     var onAccount:(()->Unit)?=null
+    var onCurrentBookSelected:(()->Unit)?=null
     var accountMenuBadge:(()->AccountMenuBadge)?=null
     var jsonAllowed:()->Boolean={true}
     var useGroupedReadingHistory=false
@@ -116,6 +117,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
     private var heatmapMonth=java.util.Calendar.getInstance().get(java.util.Calendar.MONTH)+1
     private var heatmapSelectedDay:String?=null
     private var progressDialog:android.app.Dialog?=null
+    private var completionDialog:android.app.Dialog?=null
     private var manualScrollDirection=0
     private val manualAutoScroll=object:Runnable {
         override fun run() {
@@ -175,7 +177,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
     fun currentReadingThumbnail(): android.graphics.Bitmap? = repository.current()?.let { images.thumbnail(it.cover) }
     val isCurrentReading get()=isDetail && selected!=null && selected==repository.current()?.id
     val isEditor get() = screen in listOf("editor", "collection_editor")
-    val canReplaceLibrary get() = !isEditor && manualDraft==null && !busy && (progressDialog?.isShowing!=true) && (goalsPanel?.isEditing!=true) && (annualPlanPanel?.isEditing!=true) && !datesEditor.isEditing
+    val canReplaceLibrary get() = !isEditor && manualDraft==null && !busy && (progressDialog?.isShowing!=true) && (completionDialog?.isShowing!=true) && (goalsPanel?.isEditing!=true) && (annualPlanPanel?.isEditing!=true) && !datesEditor.isEditing
     private var editingGenre = ""
     private val editingSubgenres = mutableListOf<String>()
     private var subgenreInput: AutoCompleteTextView? = null
@@ -207,7 +209,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
     init { repository.recover(); settings.migrateGenreColors() }
     fun onStart() { visible = true; handler.removeCallbacks(tick); handler.post(tick) }
     fun onStop() { stopManualScroll();captureEditor(); captureCollectionEditor(); visible = false; handler.removeCallbacks(tick); repository.checkpoint() }
-    fun onDestroy() { datesEditor.close();goalsPanel?.close();goalsPanel=null;annualPlanPanel?.close();annualPlanPanel=null;retrospectiveDialog?.destroy();retrospectiveDialog=null;progressDialog?.dismiss();progressDialog=null;destroyed = true;refreshSpines=null; if(useAsyncShelfImages || useSpineLayout) shelfThumbnails.close(); handler.removeCallbacksAndMessages(null); worker.execute { repository.close() }; worker.shutdown() }
+    fun onDestroy() { datesEditor.close();goalsPanel?.close();goalsPanel=null;annualPlanPanel?.close();annualPlanPanel=null;retrospectiveDialog?.destroy();retrospectiveDialog=null;progressDialog?.dismiss();progressDialog=null;completionDialog?.dismiss();completionDialog=null;destroyed = true;refreshSpines=null; if(useAsyncShelfImages || useSpineLayout) shelfThumbnails.close(); handler.removeCallbacksAndMessages(null); worker.execute { repository.close() }; worker.shutdown() }
     fun saveState(out: Bundle) {
         out.putBoolean("books.manualView",manualView)
         manualDraft?.let { out.putStringArrayList("books.manualDraft",ArrayList(it)) }
@@ -2659,7 +2661,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
                     btnRow.addView(
                         flatButton(android.R.id.button3,"reading-correct","Só corrigir página",primary=false){
                             val target=chosenPage() ?: return@flatButton
-                            try {correctPage(target);if(draft?.runningSince!=null)repository.start(b.id);committed=true;dialog.dismiss();refresh()}
+                            try {correctPage(target);if(draft?.runningSince!=null)repository.start(b.id);committed=true;dialog.dismiss();refresh();maybeCelebrateCompletion(current)}
                             catch(e:Exception){showError(e.message ?: "Não foi possível corrigir.",onPage=true)}
                         },
                         LinearLayout.LayoutParams(-2,-2),
@@ -2672,7 +2674,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
                             val h=hours.text.toString().toIntOrNull() ?: 0
                             val m=minutes.text.toString().toIntOrNull() ?: 0
                             if(m !in 0..59 || h*60+m<=0){showError("Informe o tempo de leitura.");return@flatButton}
-                            try {repository.recordReading(b.id,current.currentPage,target,(h*60L+m)*60000);committed=true;dialog.dismiss();refresh()}
+                            try {repository.recordReading(b.id,current.currentPage,target,(h*60L+m)*60000);committed=true;dialog.dismiss();refresh();maybeCelebrateCompletion(current)}
                             catch(e:Exception){showError(e.message ?: "Não foi possível registrar.")}
                         },
                         LinearLayout.LayoutParams(-2,-2),
@@ -2788,6 +2790,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
                     background = palette.pillRipple(palette.tint(accent, 30), 20, palette.tint(accent, 115))
                     isFocusable = true
                     setOnClickListener {
+                        onCurrentBookSelected?.invoke()
                         repository.setCurrent(b.id)
                         toast("Definido como livro atual")
                         changed()
@@ -3084,7 +3087,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
                     "Informar página exata" -> updatePage(requireNotNull(repository.book(b.id)))
                     "Pausar leitura e salvar" -> pauseAndSaveReading(b)
                     "Adicionar datas de leitura" -> datesEditor.show(b)
-                    "Tornar livro atual" -> { repository.setCurrent(b.id); changed() }
+                    "Tornar livro atual" -> { onCurrentBookSelected?.invoke(); repository.setCurrent(b.id); changed() }
                     else -> AlertDialog.Builder(activity).setTitle("Descartar tempo da leitura?")
                         .setMessage("O tempo não será registrado. As páginas serão mantidas.")
                         .setPositiveButton("Descartar") { _, _ -> repository.discard(); changed() }.setNegativeButton("Cancelar", null).show()
@@ -3157,6 +3160,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
             if (repository.currentId() != b.id) {
                 sheetRow(body, palette, "Tornar livro atual", accent = true) {
                     dialog.dismiss()
+                    onCurrentBookSelected?.invoke()
                     repository.setCurrent(b.id)
                     changed()
                 }
@@ -3318,7 +3322,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
         dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             try {
                 val page = field.text.toString().toIntOrNull() ?: throw IllegalArgumentException("Informe a página.")
-                repository.finish(page); dialog.dismiss(); changed(); toast("Sessão salva no histórico")
+                repository.finish(page); dialog.dismiss(); changed(); toast("Sessão salva no histórico"); maybeCelebrateCompletion(b)
             } catch (e: Exception) { field.error = e.message }
         } }; dialog.show()
     }
@@ -3327,7 +3331,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
             .setMessage("A página será marcada como ${b.totalPages}. O tempo da leitura será salvo e a média por página será calculada.")
             .setPositiveButton("Concluir livro") { _, _ -> attempt {
                 val session = repository.finishBook(b.id)
-                changed(); toast("Livro concluído · ${readingPace(session.millisPerPage)}")
+                changed(); toast("Livro concluído · ${readingPace(session.millisPerPage)}"); maybeCelebrateCompletion(b)
             } }.setNegativeButton("Continuar lendo", null).show()
     }
     private fun updatePage(b: LibraryBook) {
@@ -3337,8 +3341,32 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
         val dialog = AlertDialog.Builder(activity).setTitle("Atualizar progresso").setView(body).setPositiveButton("Salvar", null).setNegativeButton("Cancelar", null).create()
         dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { try {
             val page = field.text.toString().toIntOrNull() ?: throw IllegalArgumentException("Informe a página.")
-            repository.updateProgress(b.id, page); dialog.dismiss(); changed()
+            repository.updateProgress(b.id, page); dialog.dismiss(); changed(); maybeCelebrateCompletion(b)
         } catch (e: Exception) { field.error = e.message } } }; dialog.show()
+    }
+    private fun maybeCelebrateCompletion(previous: LibraryBook) {
+        if (destroyed || previous.complete) return
+        val updated = repository.book(previous.id) ?: return
+        if (!updated.complete) return
+        val palette = if (repository.currentId() == updated.id) ui else bookPalette(updated)
+        val totalMs = repository.sessions(updated.id).sumOf { it.durationMs }
+        val durationText = if (totalMs > 0L) compactReadingTime(totalMs) else null
+        val coverBmp = updated.cover.takeIf(String::isNotBlank)?.let { images.thumbnail(it) }
+        completionDialog?.dismiss()
+        val shown = br.com.viblio.ui.BookCompletionDialog.show(
+            activity = activity,
+            palette = palette,
+            title = updated.title,
+            author = updated.author,
+            coverBitmap = coverBmp,
+            totalDurationText = durationText,
+            initialRating = updated.rating,
+        ) { value ->
+            repository.setRating(updated.id, value)
+            changed()
+        }
+        completionDialog = shown
+        shown?.setOnDismissListener { if (completionDialog === shown) completionDialog = null }
     }
     private fun input(parent: LinearLayout, hint: String, value: String, numeric: Boolean): EditText = EditText(activity).apply {
         this.hint = hint; setText(value); setTextColor(ui.text); setHintTextColor(ui.muted); textSize = 14f

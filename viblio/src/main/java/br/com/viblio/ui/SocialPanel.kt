@@ -55,6 +55,17 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
     private var messageList:LinearLayout?=null;private var liveStatus:TextView?=null
     private var replyBanner:LinearLayout?=null;private var replyBannerLabel:TextView?=null
     private var composerSpoilerBox:LinearLayout?=null;private var composerSpoilerBtn:ImageView?=null
+    private var animatedClubTrackKey:String=""
+    private var popReactionTag:String?=null
+    private fun popReactionView(v:View){
+        if(!android.animation.ValueAnimator.areAnimatorsEnabled())return
+        v.scaleX=0.86f;v.scaleY=0.86f
+        v.animate().scaleX(1.22f).scaleY(1.22f).setDuration(110L)
+            .withEndAction {
+                v.animate().scaleX(1f).scaleY(1f).setDuration(140L)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator(1.8f)).start()
+            }.start()
+    }
     private val fetchTag=Any()
     private val liveRefresh=Runnable {refreshMessages()}
     private val liveReconnect=Runnable {startLive()}
@@ -255,7 +266,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
     private fun trackedFloating(d:Dialog){dialogs.add(d);d.setOnDismissListener {dialogs.remove(d)};d.show();d.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))}
     private val tick=Runnable {scheduled=false;if(active && !closed && tab!="friends" && !people && clubPage!="books" && !busy && loaded && dialogs.isEmpty() && stage==null && SystemClock.elapsedRealtime()-editedAt>=3000){load(poll=true)};arm()}
     private fun arm(){if(active && !closed && !scheduled){scheduled=true;handler.postDelayed(tick,delay)}}
-    private fun reset(preserveClub:Boolean=false){stopLive();generation++;clubFeedEpoch++;requestConnection?.cancel();requestConnection=null;clubFeedConnection?.cancel();clubFeedConnection=null;clubFeedBusy=false;busy=false;loaded=false;error="";rows=emptyList();cursor=null;messageBefore=null;if(!preserveClub){data=JsonObject();clubFeed=emptyList();clubFeedCursor=null};if(images==null)images=api?.let {FriendCoverLoader(it::thumbnail)}}
+    private fun reset(preserveClub:Boolean=false){stopLive();generation++;clubFeedEpoch++;requestConnection?.cancel();requestConnection=null;clubFeedConnection?.cancel();clubFeedConnection=null;clubFeedBusy=false;busy=false;loaded=false;error="";rows=emptyList();cursor=null;messageBefore=null;if(!preserveClub){animatedClubTrackKey="";data=JsonObject();clubFeed=emptyList();clubFeedCursor=null};if(images==null)images=api?.let {FriendCoverLoader(it::thumbnail)}}
     private fun hydrateCacheIfEmpty(){
         if(rows.isNotEmpty() || people || identity.isBlank())return
         if(tab=="feed"){
@@ -277,7 +288,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
             if(active && !busy)load(poll=true) else loaded=false
         }
     }
-    fun hide(resetSelection:Boolean=false){active=false;stopLive();clearBackdrop();generation++;clubFeedEpoch++;requestConnection?.cancel();requestConnection=null;clubFeedConnection?.cancel();clubFeedConnection=null;clubFeedBusy=false;busy=false;loaded=false;scheduled=false;coverRedrawScheduled=false;handler.removeCallbacksAndMessages(null);api?.cancel();images?.detach();dialogs.toList().forEach {it.dismiss()};dialogs.clear();rows=emptyList();data=JsonObject();friends.hide(resetSelection);if(resetSelection){club=null;stage=null;round=null;clubPage="home";people=false;inviteClub=null;draft="";replyToId=null;replyToUser="";invited.clear()}}
+    fun hide(resetSelection:Boolean=false){active=false;animatedClubTrackKey="";popReactionTag=null;stopLive();clearBackdrop();generation++;clubFeedEpoch++;requestConnection?.cancel();requestConnection=null;clubFeedConnection?.cancel();clubFeedConnection=null;clubFeedBusy=false;busy=false;loaded=false;scheduled=false;coverRedrawScheduled=false;handler.removeCallbacksAndMessages(null);api?.cancel();images?.detach();dialogs.toList().forEach {it.dismiss()};dialogs.clear();rows=emptyList();data=JsonObject();friends.hide(resetSelection);if(resetSelection){club=null;stage=null;round=null;clubPage="home";people=false;inviteClub=null;draft="";replyToId=null;replyToUser="";invited.clear()}}
     fun close(){hide();closed=true;clubSyncEpoch++;clubSyncConnection?.cancel();clubSyncConnection=null;pendingClubSyncBook=null;clubSyncApi?.close();clubSyncApi=null;clubSyncApiIdentity="";images?.close();images=null;feedColors.clear();identity="";api?.close();api=null;apiIdentity="";friends.close();worker.shutdownNow();liveWorker.shutdownNow();messagesWorker.shutdownNow();backdropWorker.shutdownNow();clubFeedWorker.shutdownNow();clubSyncWorker.shutdownNow();reactionWorker.shutdownNow()}
     fun markClubProgressSynced(bookId:String,page:Int){suppressClubSyncBookId=bookId;suppressClubSyncPage=page}
     fun retryPendingClubProgressSync(books:List<LibraryBook>){
@@ -1032,8 +1043,9 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
         val liked=entry.myReaction=="heart"
         val heartCount=entry.reactionCounts["heart"] ?: 0
         val tint=if(liked) palette.accent else ui.muted
+        val rxTag="feed-react:$activityId"
         val likeRow=ui.row().apply {
-            tag="feed-react:$activityId"
+            tag=rxTag
             gravity=Gravity.CENTER_VERTICAL
             isFocusable=true
             contentDescription=if(liked)"Remover curtida" else "Curtir"
@@ -1041,6 +1053,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
             background=if(gallery) ui.pillRipple(Color.TRANSPARENT,10) else palette.ripple(Color.TRANSPARENT,0)
             setOnClickListener {v->
                 v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                popReactionTag=rxTag
                 toggleFeedReaction(activityId,"heart",entry.myReaction)
             }
         }
@@ -1063,6 +1076,10 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
             LinearLayout.LayoutParams(-2,-2),
         )
         parent.addView(likeRow,LinearLayout.LayoutParams(-2,-2).apply {topMargin=ui.dp(5)})
+        if(popReactionTag==rxTag){
+            popReactionTag=null
+            likeRow.post {popReactionView(likeRow)}
+        }
     }
     private fun toggleFeedReaction(activityId:String,reaction:String,currentMine:String?){
         if(closed || !active || activityId in pendingReactions || who()!=identity)return
@@ -1713,8 +1730,11 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
         val trackStages=stages.mapIndexed {idx,s->
             ClubTrackStage(number=idx+1,pageLimit=s.n("page_limit"),isCurrent=idx==currentIdx)
         }
+        val trackKey="${club.orEmpty()}:${r.s("id")}"
+        val shouldAnimateTrack=trackKey.isNotBlank() && trackKey!=animatedClubTrackKey
+        if(shouldAnimateTrack) animatedClubTrackKey=trackKey
         root.addView(
-            ClubReadingTrackView(activity,ui,pages,trackMembers,trackStages,images,ownBitmap=accounts.cachedOwnAvatar()),
+            ClubReadingTrackView(activity,ui,pages,trackMembers,trackStages,images,ownBitmap=accounts.cachedOwnAvatar(),animateEntry=shouldAnimateTrack),
             LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(10)},
         )
 
@@ -2635,6 +2655,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
             if(prev<=1) nextCounts.remove(currentMine) else nextCounts[currentMine]=prev-1
         }
         if(!removing){
+            popReactionTag="club-msg-rx:$messageId:$reaction"
             nextCounts[reaction]=(nextCounts[reaction] ?: 0)+1
         }
         val optObj=JsonObject().apply {
@@ -2797,22 +2818,26 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
             if(count>0){
                 shown++
                 val isMine=mine==k
-                container.addView(
-                    gText("${FeedGrouping.reactionEmoji(k)} $count",10.5f,if(isMine) ui.accent else ui.text,medium=isMine).apply {
-                        tag="club-msg-rx:$msgId:$k"
-                        fontFeatureSettings="tnum"
-                        setPadding(ui.dp(7),ui.dp(3),ui.dp(7),ui.dp(3))
-                        background=ui.pillShape(if(isMine) ui.tint(ui.accent,42) else alphaColor(ui.surface,210),12,if(isMine) ui.accent else borderColor)
-                        if(isOpen){
-                            isFocusable=true
-                            setOnClickListener {
-                                if(isMine) openClubMessagePopup(msgId,mine,isOpen,canDelete)
-                                else toggleClubMessageReaction(msgId,k,mine)
-                            }
+                val rxTag="club-msg-rx:$msgId:$k"
+                val pill=gText("${FeedGrouping.reactionEmoji(k)} $count",10.5f,if(isMine) ui.accent else ui.text,medium=isMine).apply {
+                    tag=rxTag
+                    fontFeatureSettings="tnum"
+                    setPadding(ui.dp(7),ui.dp(3),ui.dp(7),ui.dp(3))
+                    background=ui.pillShape(if(isMine) ui.tint(ui.accent,42) else alphaColor(ui.surface,210),12,if(isMine) ui.accent else borderColor)
+                    if(isOpen){
+                        isFocusable=true
+                        setOnClickListener {v->
+                            v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                            if(isMine) openClubMessagePopup(msgId,mine,isOpen,canDelete)
+                            else toggleClubMessageReaction(msgId,k,mine)
                         }
-                    },
-                    LinearLayout.LayoutParams(-2,-2).apply {marginEnd=ui.dp(5)},
-                )
+                    }
+                }
+                container.addView(pill,LinearLayout.LayoutParams(-2,-2).apply {marginEnd=ui.dp(5)})
+                if(popReactionTag==rxTag){
+                    popReactionTag=null
+                    pill.post {popReactionView(pill)}
+                }
             }
         }
         return shown

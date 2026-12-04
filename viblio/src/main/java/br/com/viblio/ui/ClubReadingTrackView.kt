@@ -121,12 +121,15 @@ class ClubReadingTrackView(
     private val stages: List<ClubTrackStage>,
     loader: FriendCoverLoader? = null,
     ownBitmap: Bitmap? = null,
+    private val animateEntry: Boolean = false,
 ) : View(context) {
     private val avatars = mutableMapOf<String, Bitmap>()
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val clipPath = Path()
     private val dstRect = RectF()
     private val hasPeers = members.any { !it.isMe }
+    private var entryProgress = if (animateEntry && android.animation.ValueAnimator.areAnimatorsEnabled()) 0f else 1f
+    private var entryAnimator: android.animation.ValueAnimator? = null
 
     init {
         if (ownBitmap != null && !ownBitmap.isRecycled) {
@@ -144,6 +147,30 @@ class ClubReadingTrackView(
                 }
             }
         }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (animateEntry && entryProgress < 1f && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            entryAnimator?.cancel()
+            entryAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 580L
+                interpolator = android.view.animation.DecelerateInterpolator(2.2f)
+                addUpdateListener {
+                    entryProgress = it.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+        } else {
+            entryProgress = 1f
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        entryAnimator?.cancel()
+        entryAnimator = null
+        super.onDetachedFromWindow()
     }
 
     private val density = context.resources.displayMetrics.density
@@ -202,13 +229,14 @@ class ClubReadingTrackView(
         val left = padX
         val right = (width - padX).coerceAtLeast(left + 1f)
         val span = right - left
+        val anim = entryProgress.coerceIn(0f, 1f)
 
         // 1) Central progress rail
         canvas.drawLine(left, trackY, right, trackY, railPaint)
 
         val me = members.firstOrNull { it.isMe }
         if (me != null) {
-            val mx = left + span * ClubReadingTrackLayout.fraction(me.page, totalPages)
+            val mx = left + span * ClubReadingTrackLayout.fraction(me.page, totalPages) * anim
             if (mx > left + 1f) canvas.drawLine(left, trackY, mx, trackY, fillPaint)
         }
 
@@ -235,7 +263,7 @@ class ClubReadingTrackView(
 
         // 3) Upper lane: current user ("Você") with accent pin down to exact page on rail
         if (me != null) {
-            val mx = left + span * ClubReadingTrackLayout.fraction(me.page, totalPages)
+            val mx = left + span * ClubReadingTrackLayout.fraction(me.page, totalPages) * anim
             stemPaint.color = ui.accent
             stemPaint.strokeWidth = (1.5f * density).coerceAtLeast(1.5f)
             canvas.drawLine(mx, meY + meRadius, mx, trackY, stemPaint)
@@ -258,18 +286,19 @@ class ClubReadingTrackView(
             )
             val minPeerX = peerRadius + 3f * density
             val maxPeerX = (width - peerRadius - 3f * density).coerceAtLeast(minPeerX)
-            val fanStep = 15f * density
+            val fanStep = 15f * density * anim
 
             for (cluster in clusters) {
+                val anchorX = left + (cluster.anchorX - left) * anim
                 stemPaint.color = ui.galleryHairline(165)
                 stemPaint.strokeWidth = (1.3f * density).coerceAtLeast(1.2f)
-                canvas.drawLine(cluster.anchorX, trackY + 2f * density, cluster.anchorX, peerY - peerRadius, stemPaint)
+                canvas.drawLine(anchorX, trackY + 2f * density, anchorX, peerY - peerRadius, stemPaint)
 
                 val showOverflow = cluster.members.size > MAX_CLUSTER_VISIBLE
                 val visible = if (showOverflow) cluster.members.take(MAX_CLUSTER_VISIBLE - 1) else cluster.members
                 val overflowCount = if (showOverflow) cluster.members.size - visible.size else 0
                 val slots = visible.size + if (showOverflow) 1 else 0
-                val centers = ClubReadingTrackLayout.fanCenters(cluster.anchorX, slots, fanStep, minPeerX, maxPeerX)
+                val centers = ClubReadingTrackLayout.fanCenters(anchorX, slots, fanStep, minPeerX, maxPeerX)
 
                 visible.forEachIndexed { idx, peer ->
                     drawAvatarCircle(canvas, centers[idx], peerY, peerRadius, peer)
