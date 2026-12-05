@@ -136,78 +136,24 @@ class ViblioActivity : Activity() {
         editor.apply()
     }
     private var pendingThemeWave = false
-    private var deferredThemeColor: Int? = null
-    private var hasDeferredThemeColor = false
-    private var themeWaveInFlight = false
-    private fun isGlobalThemeVisible(): Boolean {
-        if (needsLogin() || stopped) return false
-        return when (tab) {
-            "shelf" -> library.isShelf
-            "search", "stats", "account" -> true
-            "friends" -> !friends.isInsideClub
-            else -> false
-        }
-    }
-    private fun scheduleGlobalThemeWave(source: BooksPanel, key: String) {
-        if (themeWaveInFlight) return
-        themeWaveInFlight = true
-        // Wait for scroll restoration (scroll.post / grid.post) + one settled layout pass
-        // before capturing the full-res old-palette snapshot at the exact final scrollY.
-        scroll.post {
-            root.post {
-                themeWaveInFlight = false
-                if (isDestroyed || stopped || library !== source || themeBookKey != key || needsLogin() || !hasDeferredThemeColor) return@post
-                if (!isGlobalThemeVisible()) return@post
-                val targetColor = deferredThemeColor
-                hasDeferredThemeColor = false
-                deferredThemeColor = null
-                val savedScrollY = scroll.scrollY
-                val snap = br.com.viblio.ui.DiagonalThemeRevealView.captureSnapshot(root)
-                val changed = ui.readingColor(targetColor)
-                if (changed) {
-                    render()
-                    scroll.scrollTo(0, savedScrollY)
-                    scroll.post { if (!isDestroyed && !stopped) scroll.scrollTo(0, savedScrollY) }
-                    if (snap != null) br.com.viblio.ui.DiagonalThemeRevealView.play(root, snap, ui.accent)
-                } else if (snap != null && !snap.isRecycled) {
-                    snap.recycle()
-                }
-            }
-        }
-    }
     private fun updateReadingTheme(){
-        if(needsLogin()){
-            themeBookKey=null;pendingThemeWave=false;hasDeferredThemeColor=false;deferredThemeColor=null
-            ui.readingColor(null);saveIntroCoverColor(null);return
-        }
+        if(needsLogin()){themeBookKey=null;pendingThemeWave=false;ui.readingColor(null);saveIntroCoverColor(null);return}
         val source=library;val key=source.currentAppearanceKey()
-        if(key==themeBookKey){
-            if(hasDeferredThemeColor && isGlobalThemeVisible() && !themeWaveInFlight){
-                scheduleGlobalThemeWave(source,key)
-            }
-            return
-        }
+        if(key==themeBookKey){pendingThemeWave=false;return}
         themeBookKey=key
         val animateWave=pendingThemeWave
         pendingThemeWave=false
-        hasDeferredThemeColor=false
-        deferredThemeColor=null
         navigationCovers.execute {
             val color=runCatching {source.currentReadingColor()}.getOrNull()
             root.post {
-                if(isDestroyed || library!==source || themeBookKey!=key || needsLogin()) return@post
-                val preview=DisplayUi(this).apply { scopedReadingColor(color) }
-                saveIntroCoverColor(preview.accent)
-                introView?.updateCoverColor(preview.accent)
-
-                if(!animateWave || !ui.rectilinear || !br.com.viblio.ui.animatorsEnabled()){
-                    if(ui.readingColor(color)) render()
-                    return@post
-                }
-                deferredThemeColor=color
-                hasDeferredThemeColor=true
-                if(isGlobalThemeVisible()){
-                    scheduleGlobalThemeWave(source,key)
+                if(!isDestroyed && library===source && themeBookKey==key && !needsLogin()){
+                    val changed=ui.readingColor(color)
+                    saveIntroCoverColor(ui.accent)
+                    introView?.updateCoverColor(ui.accent)
+                    if(changed) render()
+                    if(animateWave && ui.rectilinear){
+                        br.com.viblio.ui.DiagonalThemeRevealView.play(root,ui.accent)
+                    }
                 }
             }
         }

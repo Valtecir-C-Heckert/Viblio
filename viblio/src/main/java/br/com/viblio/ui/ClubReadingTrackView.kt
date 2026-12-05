@@ -18,6 +18,7 @@ data class ClubTrackMember(
     val page: Long,
     val isMe: Boolean,
     val avatarPath: String = "",
+    val previousPage: Long = page,
 )
 
 data class ClubTrackStage(
@@ -36,6 +37,18 @@ object ClubReadingTrackLayout {
     fun fraction(page: Long, totalPages: Long): Float {
         if (totalPages <= 0L) return 0f
         return (page.coerceIn(0L, totalPages).toFloat() / totalPages.toFloat()).coerceIn(0f, 1f)
+    }
+
+    fun fraction(page: Float, totalPages: Long): Float {
+        if (totalPages <= 0L) return 0f
+        return (page.coerceIn(0f, totalPages.toFloat()) / totalPages.toFloat()).coerceIn(0f, 1f)
+    }
+
+    /** Smoothly interpolates a single member's page between [previousPage] and [page] at eased [t]. */
+    fun interpolatedPage(previousPage: Long, page: Long, t: Float): Float {
+        if (previousPage == page) return page.toFloat()
+        val clamped = t.coerceIn(0f, 1f)
+        return previousPage.toFloat() + (page - previousPage).toFloat() * clamped
     }
 
     /**
@@ -71,12 +84,23 @@ object ClubReadingTrackLayout {
         left: Float,
         span: Float,
         thresholdPx: Float,
+    ): List<PeerCluster> = clusterPeersAt(peers, totalPages, left, span, thresholdPx) { it.page.toFloat() }
+
+    /** Groups peer avatars at dynamic [pageOf] positions (used during delta-only member glides). */
+    fun clusterPeersAt(
+        peers: List<ClubTrackMember>,
+        totalPages: Long,
+        left: Float,
+        span: Float,
+        thresholdPx: Float,
+        pageOf: (ClubTrackMember) -> Float,
     ): List<PeerCluster> {
         if (peers.isEmpty()) return emptyList()
-        val ordered = peers.sortedWith(compareBy<ClubTrackMember> { fraction(it.page, totalPages) }.thenBy { it.monogram })
+        val ordered = peers.map { it to fraction(pageOf(it), totalPages) }
+            .sortedWith(compareBy<Pair<ClubTrackMember, Float>> { it.second }.thenBy { it.first.monogram })
         val clusters = mutableListOf<MutableList<Pair<Float, ClubTrackMember>>>()
-        for (peer in ordered) {
-            val x = left + span * fraction(peer.page, totalPages)
+        for ((peer, frac) in ordered) {
+            val x = left + span * frac
             val last = clusters.lastOrNull()
             if (last != null && abs(x - last.first().first) <= thresholdPx) {
                 last.add(x to peer)
@@ -114,8 +138,8 @@ object ClubReadingTrackLayout {
  * - Current user ("Você") always sits above the rail with an accent pin pointing to their exact page.
  * - Other participants always sit below the rail, fanning cleanly horizontally when tied on the same page.
  * - The central progress rail and stage tick marks remain unobstructed in the middle.
- * - Entry glide is driven by an uptime clock shared across SocialPanel view rebuilds so theme/feed
- *   updates never restart or snap the animation mid-flight.
+ * - Zero p.0 entry animation: every member opens directly on their real page, and only members whose
+ *   page changed since the user's previous club visit glide smoothly from previousPage -> page.
  */
 class ClubReadingTrackView(
     context: Context,
@@ -135,8 +159,10 @@ class ClubReadingTrackView(
     private val meMember = members.firstOrNull { it.isMe }
     private val peers = members.filter { !it.isMe }
     private val hasPeers = peers.isNotEmpty()
+    private val hasAnyDelta = members.any { it.previousPage != it.page }
+    private val hasPeerDelta = peers.any { it.previousPage != it.page }
     private val sortedStages = stages.sortedByDescending { if (it.isCurrent) 1 else 0 }
-    private val interpolator = PathInterpolator(0.32f, 0f, 0.16f, 1f)
+    private val interpolator = PathInterpolator(0.22f, 1f, 0.36f, 1f)
     private var cachedClustersWidth = -1
     private var cachedClusters: List<ClubReadingTrackLayout.PeerCluster> = emptyList()
 
@@ -177,7 +203,7 @@ class ClubReadingTrackView(
     }
 
     private fun computeRawProgress(): Float {
-        if (animStartUptimeMs <= 0L || !animatorsEnabled()) return 1f
+        if (!hasAnyDelta || animStartUptimeMs <= 0L || !animatorsEnabled()) return 1f
         val elapsed = SystemClock.uptimeMillis() - animStartUptimeMs
         if (elapsed <= 0L) return 0f
         if (elapsed >= ANIM_DURATION_MS) return 1f
@@ -259,15 +285,14 @@ class ClubReadingTrackView(
         val span = right - left
         val raw = rawProgress.coerceIn(0f, 1f)
         val ease = if (raw >= 1f) 1f else if (raw <= 0f) 0f else interpolator.getInterpolation(raw)
-        // Fade avatars in smoothly as they begin gliding (avoids awkward clumping at p.0 during settle)
-        val avatarAlpha = if (raw >= 0.24f) 255 else ((raw / 0.24f).coerceIn(0f, 1f) * 255f).toInt()
 
         // 1) Central progress rail
         canvas.drawLine(left, trackY, right, trackY, railPaint)
 
         val me = meMember
-        if (me != null && ease > 0f) {
-            val mx = left + span * ClubReadingTrackLayout.fraction(me.page, totalPages) * ease
+        if (me != null) {
+            val mePage = ClubReadingTrackLayout.interpolatedPage(me.previousPage, me.page, ease)
+            val mx = left + span * ClubReadingTrackLayout.fraction(mePage, totalPages)
             if (mx > left + 1f) canvas.drawLine(left, trackY, mx, trackY, fillPaint)
         }
 
@@ -292,43 +317,50 @@ class ClubReadingTrackView(
         drawTickLabel(left, "p.0", ui.tint(ui.muted, 155))
         drawTickLabel(right, totalPages.toString(), ui.tint(ui.muted, 155))
 
-        if (avatarAlpha <= 0) return
-
         // 3) Upper lane: current user ("Você") with accent pin down to exact page on rail
         if (me != null) {
-            val mx = left + span * ClubReadingTrackLayout.fraction(me.page, totalPages) * ease
+            val mePage = ClubReadingTrackLayout.interpolatedPage(me.previousPage, me.page, ease)
+            val mx = left + span * ClubReadingTrackLayout.fraction(mePage, totalPages)
             stemPaint.color = ui.accent
-            stemPaint.alpha = avatarAlpha
             stemPaint.strokeWidth = (1.5f * density).coerceAtLeast(1.5f)
             canvas.drawLine(mx, meY + meRadius, mx, trackY, stemPaint)
 
             fillCircle.color = ui.accent
-            fillCircle.alpha = avatarAlpha
             canvas.drawCircle(mx, trackY, 3f * density, fillCircle)
 
-            drawAvatarCircle(canvas, mx, meY, meRadius, me, avatarAlpha)
+            drawAvatarCircle(canvas, mx, meY, meRadius, me)
         }
 
         // 4) Lower lane: peers below the rail, fanned horizontally when clustered
         if (peers.isNotEmpty()) {
-            if (cachedClustersWidth != width) {
-                cachedClustersWidth = width
-                cachedClusters = ClubReadingTrackLayout.clusterPeers(
+            val clusters = if (hasPeerDelta && raw < 1f) {
+                ClubReadingTrackLayout.clusterPeersAt(
                     peers = peers,
                     totalPages = totalPages,
                     left = left,
                     span = span,
                     thresholdPx = 16f * density,
-                )
+                ) { peer -> ClubReadingTrackLayout.interpolatedPage(peer.previousPage, peer.page, ease) }
+            } else {
+                if (cachedClustersWidth != width) {
+                    cachedClustersWidth = width
+                    cachedClusters = ClubReadingTrackLayout.clusterPeers(
+                        peers = peers,
+                        totalPages = totalPages,
+                        left = left,
+                        span = span,
+                        thresholdPx = 16f * density,
+                    )
+                }
+                cachedClusters
             }
             val minPeerX = peerRadius + 3f * density
             val maxPeerX = (width - peerRadius - 3f * density).coerceAtLeast(minPeerX)
-            val fanStep = 15f * density * ease
+            val fanStep = 15f * density
 
-            for (cluster in cachedClusters) {
-                val anchorX = left + (cluster.anchorX - left) * ease
+            for (cluster in clusters) {
+                val anchorX = cluster.anchorX
                 stemPaint.color = ui.galleryHairline(165)
-                stemPaint.alpha = (165 * avatarAlpha) / 255
                 stemPaint.strokeWidth = (1.3f * density).coerceAtLeast(1.2f)
                 canvas.drawLine(anchorX, trackY + 2f * density, anchorX, peerY - peerRadius, stemPaint)
 
@@ -339,21 +371,19 @@ class ClubReadingTrackView(
                 val centers = ClubReadingTrackLayout.fanCenters(anchorX, slots, fanStep, minPeerX, maxPeerX)
 
                 visible.forEachIndexed { idx, peer ->
-                    drawAvatarCircle(canvas, centers[idx], peerY, peerRadius, peer, avatarAlpha)
+                    drawAvatarCircle(canvas, centers[idx], peerY, peerRadius, peer)
                 }
                 if (showOverflow) {
-                    drawOverflowBadge(canvas, centers.last(), peerY, peerRadius, "+$overflowCount", avatarAlpha)
+                    drawOverflowBadge(canvas, centers.last(), peerY, peerRadius, "+$overflowCount")
                 }
             }
         }
     }
 
-    private fun drawAvatarCircle(canvas: Canvas, cx: Float, cy: Float, r: Float, m: ClubTrackMember, alpha: Int) {
-        cutoutPaint.alpha = alpha
+    private fun drawAvatarCircle(canvas: Canvas, cx: Float, cy: Float, r: Float, m: ClubTrackMember) {
         canvas.drawCircle(cx, cy, r + 1.1f * density, cutoutPaint)
 
         fillCircle.color = if (m.isMe) ui.accent else ui.surface
-        fillCircle.alpha = alpha
         canvas.drawCircle(cx, cy, r, fillCircle)
 
         val bmp = m.avatarPath.takeIf { it.isNotBlank() }?.let { avatars[it] }?.takeIf { !it.isRecycled }
@@ -363,12 +393,10 @@ class ClubReadingTrackView(
             clipPath.addCircle(cx, cy, r, Path.Direction.CW)
             canvas.clipPath(clipPath)
             dstRect.set(cx - r, cy - r, cx + r, cy + r)
-            bitmapPaint.alpha = alpha
             canvas.drawBitmap(bmp, null, dstRect, bitmapPaint)
             canvas.restoreToCount(save)
         } else {
             monoPaint.color = if (m.isMe) ui.background else ui.text
-            monoPaint.alpha = alpha
             monoPaint.textSize = (if (m.isMe) 10.5f else 9f) * scaledDensity
             monoPaint.typeface = if (m.isMe) meTypeface else peerTypeface
             val fm = monoPaint.fontMetrics
@@ -377,20 +405,16 @@ class ClubReadingTrackView(
         }
 
         ringPaint.color = if (m.isMe) ui.text else ui.galleryHairline(210)
-        ringPaint.alpha = if (m.isMe) alpha else (210 * alpha) / 255
         ringPaint.strokeWidth = (if (m.isMe) 1.8f else 1.4f) * density
         canvas.drawCircle(cx, cy, r, ringPaint)
     }
 
-    private fun drawOverflowBadge(canvas: Canvas, cx: Float, cy: Float, r: Float, label: String, alpha: Int) {
-        cutoutPaint.alpha = alpha
+    private fun drawOverflowBadge(canvas: Canvas, cx: Float, cy: Float, r: Float, label: String) {
         canvas.drawCircle(cx, cy, r + 1.1f * density, cutoutPaint)
         fillCircle.color = ui.activeSurface
-        fillCircle.alpha = alpha
         canvas.drawCircle(cx, cy, r, fillCircle)
 
         monoPaint.color = ui.accent
-        monoPaint.alpha = alpha
         monoPaint.textSize = 8.5f * scaledDensity
         monoPaint.typeface = meTypeface
         val fm = monoPaint.fontMetrics
@@ -398,13 +422,12 @@ class ClubReadingTrackView(
         canvas.drawText(label, cx, cy + dy, monoPaint)
 
         ringPaint.color = ui.galleryHairline(210)
-        ringPaint.alpha = (210 * alpha) / 255
         ringPaint.strokeWidth = 1.4f * density
         canvas.drawCircle(cx, cy, r, ringPaint)
     }
 
-    private companion object {
-        const val MAX_CLUSTER_VISIBLE = 4
-        const val ANIM_DURATION_MS = 950L
+    companion object {
+        private const val MAX_CLUSTER_VISIBLE = 4
+        const val ANIM_DURATION_MS = 750L
     }
 }

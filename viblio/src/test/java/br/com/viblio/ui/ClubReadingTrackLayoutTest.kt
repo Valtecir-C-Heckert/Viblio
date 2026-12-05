@@ -54,4 +54,47 @@ class ClubReadingTrackLayoutTest {
         assertEquals(29f, edgeCenters[1], 0.001f)
         assertEquals(44f, edgeCenters[2], 0.001f)
     }
+
+    @Test
+    fun interpolatedPageMovesOnlyChangedMembers() {
+        // Unchanged member remains completely stationary for any t
+        assertEquals(120f, ClubReadingTrackLayout.interpolatedPage(120L, 120L, 0f), 0.001f)
+        assertEquals(120f, ClubReadingTrackLayout.interpolatedPage(120L, 120L, 0.5f), 0.001f)
+        assertEquals(120f, ClubReadingTrackLayout.interpolatedPage(120L, 120L, 1f), 0.001f)
+
+        // Changed member glides smoothly from previousPage -> page
+        assertEquals(100f, ClubReadingTrackLayout.interpolatedPage(100L, 180L, 0f), 0.001f)
+        assertEquals(140f, ClubReadingTrackLayout.interpolatedPage(100L, 180L, 0.5f), 0.001f)
+        assertEquals(180f, ClubReadingTrackLayout.interpolatedPage(100L, 180L, 1f), 0.001f)
+
+        // Backward page correction also interpolates smoothly
+        assertEquals(160f, ClubReadingTrackLayout.interpolatedPage(200L, 120L, 0.5f), 0.001f)
+    }
+
+    @Test
+    fun clusterPeersAtTracksMovingPeerWithoutDisturbingStaticPeer() {
+        val staticPeer = ClubTrackMember("S", page = 200, isMe = false, previousPage = 200)
+        val movingPeer = ClubTrackMember("M", page = 200, isMe = false, previousPage = 40)
+        val atStart = ClubReadingTrackLayout.clusterPeersAt(
+            peers = listOf(staticPeer, movingPeer),
+            totalPages = 400,
+            left = 0f,
+            span = 400f,
+            thresholdPx = 16f,
+        ) { p -> ClubReadingTrackLayout.interpolatedPage(p.previousPage, p.page, 0f) }
+        assertEquals(2, atStart.size)
+        assertEquals(40f, atStart[0].anchorX, 0.01f)
+        assertEquals(200f, atStart[1].anchorX, 0.01f)
+
+        val atEnd = ClubReadingTrackLayout.clusterPeersAt(
+            peers = listOf(staticPeer, movingPeer),
+            totalPages = 400,
+            left = 0f,
+            span = 400f,
+            thresholdPx = 16f,
+        ) { p -> ClubReadingTrackLayout.interpolatedPage(p.previousPage, p.page, 1f) }
+        assertEquals(1, atEnd.size)
+        assertEquals(2, atEnd[0].members.size)
+        assertEquals(200f, atEnd[0].anchorX, 0.01f)
+    }
 }

@@ -5,111 +5,143 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
-import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
-import android.graphics.Shader
 import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.PathInterpolator
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
 
 internal fun animatorsEnabled(): Boolean =
     Build.VERSION.SDK_INT < Build.VERSION_CODES.O || ValueAnimator.areAnimatorsEnabled()
 
+/** Pure-Kotlin geometry for the flowing curved liquid wave (JVM unit-testable). */
+object OrganicWaveGeometry {
+    fun origin(w: Float, h: Float): Pair<Float, Float> = (-0.08f * w) to (-0.08f * h)
+
+    fun maxRadius(w: Float, h: Float): Float = hypot(w.toDouble(), h.toDouble()).toFloat() * 1.18f
+
+    fun bandThickness(w: Float, h: Float): Float = minOf(w, h) * 0.44f
+
+    /**
+     * Curved, undulating outer wave radius at angle [theta] (radians, spanning top-right to bottom-left)
+     * and normalized [progress] in [0, 1]. Uses two traveling harmonics so the crest visibly ripples
+     * as it glides from top-left toward bottom-right instead of moving as a straight line.
+     */
+    fun outerRadius(w: Float, h: Float, theta: Float, progress: Float): Float {
+        val t = progress.coerceIn(0f, 1f)
+        val band = bandThickness(w, h)
+        val maxR = maxRadius(w, h)
+        val base = -band * 0.15f + t * (maxR + band * 1.15f)
+        val envelope = sin(Math.PI * t).toFloat()
+        val amp = minOf(w, h) * 0.085f * envelope
+        val phase = t * 4.2f
+        val ripple = 0.62f * sin(3.0 * theta + phase).toFloat() + 0.38f * sin(5.0 * theta - 1.35 * phase).toFloat()
+        return base + amp * ripple
+    }
+
+    /** Trailing inner edge of the translucent liquid ribbon with a subtle phase lag so the ribbon breathes. */
+    fun innerRadius(w: Float, h: Float, theta: Float, progress: Float): Float {
+        val t = progress.coerceIn(0f, 1f)
+        val band = bandThickness(w, h)
+        val maxR = maxRadius(w, h)
+        val base = -band * 1.15f + t * (maxR + band * 1.15f)
+        val envelope = sin(Math.PI * t).toFloat()
+        val amp = minOf(w, h) * 0.065f * envelope
+        val phase = t * 4.2f - 0.85f
+        val ripple = 0.60f * sin(3.0 * theta + phase).toFloat() + 0.40f * sin(5.0 * theta - 1.25 * phase).toFloat()
+        return (base + amp * ripple).coerceAtLeast(0f)
+    }
+
+    /** Smooth overall opacity envelope so the wave blooms out of top-left and dissolves cleanly at bottom-right. */
+    fun alphaEnvelope(progress: Float): Float {
+        val t = progress.coerceIn(0f, 1f)
+        val fadeIn = (t / 0.14f).coerceIn(0f, 1f)
+        val fadeOut = ((1f - t) / 0.26f).coerceIn(0f, 1f)
+        val smoothIn = fadeIn * fadeIn * (3f - 2f * fadeIn)
+        val smoothOut = fadeOut * fadeOut * (3f - 2f * fadeOut)
+        return smoothIn * smoothOut
+    }
+}
+
 /**
- * Transient full-screen overlay that smoothly dissolves the previous global palette into
- * the newly selected current-book palette diagonally from top-left (0, 0) to bottom-right (W, H)
- * using a wide GPU-feathered alpha mask (zero hard diagonal edge, zero per-frame allocations).
+ * Transient overlay triggered exclusively on "Tornar livro atual":
+ * paints a silky, curved, undulating liquid wave of the book's accent color flowing from
+ * top-left (0, 0) to bottom-right (W, H) via a lightweight GPU-upscaled soft mask (~200 KB),
+ * with zero straight-line cut and zero flicker to the previous book's palette.
  */
 class DiagonalThemeRevealView private constructor(
     context: Context,
-    private var snapshot: Bitmap?,
     private val accentColor: Int,
 ) : View(context) {
     private var progress = 0f
     private var animator: ValueAnimator? = null
     private var startRunnable: Runnable? = null
-    private val density = context.resources.displayMetrics.density
-    private val featherBand = 260f * density // ~184dp perpendicular soft feather width
 
-    private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
-    }
-    private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var waveBitmap: Bitmap? = null
+    private var waveCanvas: Canvas? = null
     private val dstRect = RectF()
-    private val shaderMatrix = Matrix()
-    private var maskShader: LinearGradient? = null
-    private var sheenShader: LinearGradient? = null
+    private val drawPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val ribbonPath = Path()
+    private val corePath = Path()
+
+    private val outerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        maskFilter = BlurMaskFilter(15f, BlurMaskFilter.Blur.NORMAL)
+    }
+    private val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        maskFilter = BlurMaskFilter(9f, BlurMaskFilter.Blur.NORMAL)
+    }
+
+    private val accentR = Color.red(accentColor)
+    private val accentG = Color.green(accentColor)
+    private val accentB = Color.blue(accentColor)
+    private val highlightR = ((accentR * 0.72f) + 255f * 0.28f).toInt().coerceIn(0, 255)
+    private val highlightG = ((accentG * 0.72f) + 255f * 0.28f).toInt().coerceIn(0, 255)
+    private val highlightB = ((accentB * 0.72f) + 255f * 0.28f).toInt().coerceIn(0, 255)
 
     init {
         isClickable = false
         isFocusable = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        // Dedicated hardware FBO isolates PorterDuff.Mode.DST_IN to this view's snapshot only.
-        setLayerType(LAYER_TYPE_HARDWARE, null)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         dstRect.set(0f, 0f, w.toFloat(), h.toFloat())
-        val g = featherBand * 0.5f
-        maskShader = LinearGradient(
-            0f,
-            0f,
-            g,
-            g,
-            intArrayOf(
-                Color.TRANSPARENT,
-                Color.argb(38, 0, 0, 0),
-                Color.argb(128, 0, 0, 0),
-                Color.argb(217, 0, 0, 0),
-                Color.BLACK,
-            ),
-            floatArrayOf(0f, 0.25f, 0.50f, 0.75f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-        maskPaint.shader = maskShader
-
-        val r = Color.red(accentColor)
-        val gr = Color.green(accentColor)
-        val b = Color.blue(accentColor)
-        sheenShader = LinearGradient(
-            0f,
-            0f,
-            g,
-            g,
-            intArrayOf(
-                Color.TRANSPARENT,
-                Color.argb(14, r, gr, b),
-                Color.argb(28, r, gr, b),
-                Color.argb(14, r, gr, b),
-                Color.TRANSPARENT,
-            ),
-            floatArrayOf(0f, 0.30f, 0.50f, 0.70f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-        sheenPaint.shader = sheenShader
+        if (w <= 0 || h <= 0) return
+        val mw = MASK_LONG_SIDE.coerceAtMost(w).let { target ->
+            if (w >= h) target else (target.toFloat() * w / h).toInt().coerceIn(96, MASK_LONG_SIDE)
+        }
+        val mh = MASK_LONG_SIDE.coerceAtMost(h).let { target ->
+            if (h >= w) target else (target.toFloat() * h / w).toInt().coerceIn(96, MASK_LONG_SIDE)
+        }
+        val prev = waveBitmap
+        if (prev != null && !prev.isRecycled && prev.width == mw && prev.height == mh) return
+        if (prev != null && !prev.isRecycled) prev.recycle()
+        waveBitmap = Bitmap.createBitmap(mw, mh, Bitmap.Config.ARGB_8888)
+        waveCanvas = Canvas(waveBitmap!!)
     }
 
     private fun scheduleStart(parent: ViewGroup) {
-        // Wait 2 vsync frames so the new-palette layout & GPU texture upload settle completely
-        // before frame 1 of the wave begins (zero initial stutter/frame drops).
         val launch = Runnable {
             startRunnable = null
-            if (!isAttachedToWindow || snapshot == null || snapshot?.isRecycled == true) {
+            if (!isAttachedToWindow) {
                 cleanup(parent)
                 return@Runnable
             }
             animator = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = WAVE_DURATION_MS
-                interpolator = PathInterpolator(0.35f, 0f, 0.15f, 1f)
+                interpolator = PathInterpolator(0.28f, 0.05f, 0.18f, 1f)
                 addUpdateListener {
                     progress = it.animatedValue as Float
                     invalidate()
@@ -121,20 +153,17 @@ class DiagonalThemeRevealView private constructor(
                 start()
             }
         }
-        val waitOneFrame = Runnable {
-            startRunnable = launch
-            postOnAnimation(launch)
-        }
-        startRunnable = waitOneFrame
-        postOnAnimation(waitOneFrame)
+        startRunnable = launch
+        postOnAnimation(launch)
     }
 
     private fun cleanup(parent: ViewGroup?) {
         startRunnable?.let { removeCallbacks(it) }
         startRunnable = null
         animator = null
-        val bmp = snapshot
-        snapshot = null
+        val bmp = waveBitmap
+        waveBitmap = null
+        waveCanvas = null
         if (bmp != null && !bmp.isRecycled) bmp.recycle()
         parent?.removeView(this)
     }
@@ -144,58 +173,78 @@ class DiagonalThemeRevealView private constructor(
         startRunnable = null
         animator?.cancel()
         animator = null
-        val bmp = snapshot
-        snapshot = null
+        val bmp = waveBitmap
+        waveBitmap = null
+        waveCanvas = null
         if (bmp != null && !bmp.isRecycled) bmp.recycle()
         super.onDetachedFromWindow()
     }
 
+    private fun buildCrescentPath(
+        path: Path,
+        mw: Float,
+        mh: Float,
+        t: Float,
+        innerShrinkFraction: Float,
+    ) {
+        path.reset()
+        val (ox, oy) = OrganicWaveGeometry.origin(mw, mh)
+        val steps = ANGLE_STEPS
+        val thetaStart = -0.18f
+        val thetaEnd = (Math.PI * 0.5).toFloat() + 0.18f
+        val dTheta = (thetaEnd - thetaStart) / steps
+
+        for (i in 0..steps) {
+            val theta = thetaStart + i * dTheta
+            val r = OrganicWaveGeometry.outerRadius(mw, mh, theta, t).coerceAtLeast(0f)
+            val x = ox + r * cos(theta.toDouble()).toFloat()
+            val y = oy + r * sin(theta.toDouble()).toFloat()
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        for (i in steps downTo 0) {
+            val theta = thetaStart + i * dTheta
+            val rOut = OrganicWaveGeometry.outerRadius(mw, mh, theta, t).coerceAtLeast(0f)
+            val rInBase = OrganicWaveGeometry.innerRadius(mw, mh, theta, t)
+            val rIn = (rOut - (rOut - rInBase) * innerShrinkFraction).coerceAtLeast(0f)
+            val x = ox + rIn * cos(theta.toDouble()).toFloat()
+            val y = oy + rIn * sin(theta.toDouble()).toFloat()
+            path.lineTo(x, y)
+        }
+        path.close()
+    }
+
     override fun onDraw(canvas: Canvas) {
-        val bmp = snapshot ?: return
+        val bmp = waveBitmap ?: return
+        val wc = waveCanvas ?: return
         if (bmp.isRecycled || width <= 0 || height <= 0) return
 
-        val w = width.toFloat()
-        val h = height.toFloat()
-        val maxD = w + h
-        val d = progress * (maxD + featherBand) - featherBand * 0.5f
-        val shift = (d - featherBand * 0.5f) * 0.5f
+        val env = OrganicWaveGeometry.alphaEnvelope(progress)
+        if (env <= 0.004f) return
 
-        shaderMatrix.setTranslate(shift, shift)
-        maskShader?.setLocalMatrix(shaderMatrix)
-        sheenShader?.setLocalMatrix(shaderMatrix)
+        val mw = bmp.width.toFloat()
+        val mh = bmp.height.toFloat()
+        wc.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
 
-        canvas.drawBitmap(bmp, null, dstRect, bmpPaint)
-        canvas.drawRect(0f, 0f, w, h, maskPaint)
-        if (progress > 0.005f && progress < 0.995f) {
-            canvas.drawRect(0f, 0f, w, h, sheenPaint)
-        }
+        // Wide velvety outer liquid wash
+        buildCrescentPath(ribbonPath, mw, mh, progress, innerShrinkFraction = 1.0f)
+        outerPaint.color = Color.argb((84f * env).toInt().coerceIn(0, 255), accentR, accentG, accentB)
+        wc.drawPath(ribbonPath, outerPaint)
+
+        // Brighter leading liquid crest near the outer edge
+        buildCrescentPath(corePath, mw, mh, progress, innerShrinkFraction = 0.34f)
+        corePaint.color = Color.argb((62f * env).toInt().coerceIn(0, 255), highlightR, highlightG, highlightB)
+        wc.drawPath(corePath, corePaint)
+
+        canvas.drawBitmap(bmp, null, dstRect, drawPaint)
     }
 
     companion object {
         private const val WAVE_DURATION_MS = 950L
-        private const val MAX_SNAPSHOT_DIM = 1440f
+        private const val MASK_LONG_SIDE = 280
+        private const val ANGLE_STEPS = 28
 
-        fun captureSnapshot(host: View): Bitmap? {
-            if (host.width <= 0 || host.height <= 0 || !animatorsEnabled()) return null
-            val maxDim = maxOf(host.width, host.height).toFloat()
-            val scale = if (maxDim > MAX_SNAPSHOT_DIM) MAX_SNAPSHOT_DIM / maxDim else 1f
-            val bw = (host.width * scale).toInt().coerceAtLeast(1)
-            val bh = (host.height * scale).toInt().coerceAtLeast(1)
-            return runCatching {
-                val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
-                val c = Canvas(bmp)
-                if (scale != 1f) c.scale(scale, scale)
-                host.draw(c)
-                bmp
-            }.getOrNull()
-        }
-
-        fun play(parent: ViewGroup, snapshot: Bitmap?, accentColor: Int) {
-            if (snapshot == null || snapshot.isRecycled) return
-            if (!animatorsEnabled() || !parent.isAttachedToWindow) {
-                snapshot.recycle()
-                return
-            }
+        fun play(parent: ViewGroup, accentColor: Int) {
+            if (!animatorsEnabled() || !parent.isAttachedToWindow) return
             for (i in parent.childCount - 1 downTo 0) {
                 val child = parent.getChildAt(i)
                 if (child is DiagonalThemeRevealView) {
@@ -205,7 +254,7 @@ class DiagonalThemeRevealView private constructor(
                     child.cleanup(parent)
                 }
             }
-            val view = DiagonalThemeRevealView(parent.context, snapshot, accentColor)
+            val view = DiagonalThemeRevealView(parent.context, accentColor)
             parent.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             view.scheduleStart(parent)
         }

@@ -2914,7 +2914,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
             d != null && !ownSession -> pillAction("Abrir", accent, palette.background, darkRipple = true) { open(d.bookId) }
             ownSession && d!!.runningSince != null -> pillAction("Pausar", palette.tint(accent, 46), accent, strokeColor = accent, strokeDp = 1.5f) { attempt { pauseAndSaveReading(b) } }
             ownSession -> pillAction("Continuar", accent, palette.background, darkRipple = true) { attempt { repository.start(b.id); changed() } }
-            !b.complete -> pillAction("Ler", accent, palette.background, darkRipple = true) { attempt { if (repository.currentId() != b.id) onCurrentBookSelected?.invoke(); repository.start(b.id); changed() } }
+            !b.complete -> pillAction("Ler", accent, palette.background, darkRipple = true) { attempt { repository.start(b.id); changed() } }
             else -> pillAction("Concluído", palette.tint(accent, 36), accent, strokeColor = palette.galleryHairline(160)) { toast("Leitura concluída") }
         }
 
