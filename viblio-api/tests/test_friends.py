@@ -58,8 +58,8 @@ def test_consent_identity_and_read_only_projection(api):
     shared=api.get(path,headers=headers(a));assert shared.status_code==200,shared.text
     assert len(shared.json()['items'])==1
     book=shared.json()['items'][0]
-    assert book['title']=='Private title' and book['page']==7 and book['cover'].startswith('/v1/friends/')
-    for forbidden in ('rating','notes','sessions','appearance','email','coverData','snapshot','NEVER SHARE'):
+    assert book['title']=='Private title' and book['page']==7 and book['rating']==4.5 and book['cover'].startswith('/v1/friends/')
+    for forbidden in ('notes','sessions','appearance','email','coverData','snapshot','NEVER SHARE'):
         assert forbidden not in shared.text
     assert api.get(path,headers=headers(c)).status_code==404
     assert api.get(path).status_code==401

@@ -73,7 +73,8 @@ def project(book,owner,revision,collection=False):
                   book_format=fmt if fmt in ('physical','ebook') else 'physical',
                   cover=cover_path(owner,book,revision),sequence=book.get('sequenceNumber'),
                   pages=book.get('totalPages') if book.get('pagesKnown',True) else None,
-                  page=book.get('currentPage',0),complete=_book_complete(book))
+                  page=book.get('currentPage',0),complete=_book_complete(book),
+                  rating=None if collection else _safe_rating(book))
     return result
 
 def mount_friends(app,connect,storage,current):

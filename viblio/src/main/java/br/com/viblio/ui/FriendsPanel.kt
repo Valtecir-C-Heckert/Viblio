@@ -97,6 +97,7 @@ class FriendsPanel(private val activity:Activity,private val baseUi:DisplayUi,pr
     private var retryMore=false
     private fun keepFocus(field:EditText,key:String){field.addTextChangedListener(object:TextWatcher {override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){};override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){lastEditAt=android.os.SystemClock.elapsedRealtime()};override fun afterTextChanged(s:Editable?){} });field.setOnFocusChangeListener {_,hasFocus->if(hasFocus)focusedInput=key};if(focusedInput==key)field.post {if(field.isAttachedToWindow){field.requestFocus();field.setSelection(field.text.length)}}}
     private fun JsonObject.str(key:String)=get(key)?.takeUnless {it.isJsonNull}?.runCatching {asString}?.getOrNull().orEmpty()
+    private fun JsonObject.ratingOrNull():Double?=get("rating")?.takeUnless {it.isJsonNull}?.runCatching {asDouble}?.getOrNull()?.takeIf {it>0.0 && it<=5.0}
     private fun array(value:JsonObject,key:String,limit:Int)=value.getAsJsonArray(key)?.take(limit)?.mapNotNull {it.takeIf {it.isJsonObject}?.asJsonObject}.orEmpty()
     private fun ownIdentity()=LibraryProfiles.database(activity)+":"+accounts.catalogToken().orEmpty()
     private fun uuid(value:String)=runCatching {UUID.fromString(value).toString()}.getOrNull()
@@ -533,10 +534,11 @@ class FriendsPanel(private val activity:Activity,private val baseUi:DisplayUi,pr
                         val ownSummary="Você: ${FriendCommonBooks.friendSummary(ownObj)}"
                         val friendSummary="@${friendName.take(24)}: ${FriendCommonBooks.friendSummary(friendObj)}"
                         val friendPage=friendObj.get("page")?.takeUnless {it.isJsonNull}?.asInt ?: 0
+                        val friendRating=friendObj.ratingOrNull()
                         val openInfo={
                             if(infoDialog?.isShowing!=true){
                                 coverLoader()?.let {loader->
-                                    infoDialog=BookInfoDialog.show(activity,ui,BookInfoDialog.Info(title,author,"",entry.str("genre"),pages,page=friendPage,owner=friendName),
+                                    infoDialog=BookInfoDialog.show(activity,ui,BookInfoDialog.Info(title,author,"",entry.str("genre"),pages,page=friendPage,owner=friendName,rating=friendRating),
                                         bind={img,_->loader.bind(img,entry.str("cover"))},onClose={if(infoDialog?.isShowing!=true)infoDialog=null})
                                 }
                             }
@@ -602,7 +604,7 @@ class FriendsPanel(private val activity:Activity,private val baseUi:DisplayUi,pr
                     val openInfo={
                         if(infoDialog?.isShowing!=true){
                             coverLoader()?.let { loader ->
-                                infoDialog=BookInfoDialog.show(activity,ui,BookInfoDialog.Info(title,author,book.str("publisher"),book.str("genre"),pages,page=book.get("page")?.asInt ?: 0,owner=friendName),
+                                infoDialog=BookInfoDialog.show(activity,ui,BookInfoDialog.Info(title,author,book.str("publisher"),book.str("genre"),pages,page=book.get("page")?.asInt ?: 0,owner=friendName,rating=book.ratingOrNull()),
                                     bind={img,_->loader.bind(img,book.str("cover"))},onClose={if(infoDialog?.isShowing!=true)infoDialog=null})
                             }
                         }
@@ -660,8 +662,9 @@ class FriendsPanel(private val activity:Activity,private val baseUi:DisplayUi,pr
                     val complete=book.get("complete")?.asBoolean==true
                     val total=pages?.coerceIn(1,100000) ?: 1
                     val model=LibraryBook(id=book.str("id"),title=book.str("title").take(500),totalPages=total,currentPage=if(complete)total else (book.get("page")?.asInt ?: 0).coerceIn(0,if(pages==null)0 else total),pagesKnown=pages!=null,readFinished=complete)
+                    val bookRating=if(group) null else book.ratingOrNull()
                     card.tag="friend-book:${book.str("id")}";card.isFocusable=true
-                    card.contentDescription=listOf(model.title,book.str("author"),if(group)"${book.get("volumes")?.asInt ?: 0} volumes" else "${model.percent}%").joinToString(", ")
+                    card.contentDescription=listOfNotNull(model.title,book.str("author").takeIf(String::isNotBlank),if(group)"${book.get("volumes")?.asInt ?: 0} volumes" else "${model.percent}%",bookRating?.let {"nota ${FeedGrouping.formatRating(it)}"}).joinToString(", ")
                     val frame=ShelfCoverFrame(activity,model,!group && model.id==readingBookId,ui.lineColor).apply {background=ui.shape(ui.surface,0)}
                     card.addView(frame,LinearLayout.LayoutParams(-1,-2))
                     val image=ShelfCoverView(activity).apply {setImageDrawable(ViblioBookMarkDrawable(ui.accent,android.graphics.Color.WHITE,scale=0.45f,backgroundColor=ui.activeSurface));scaleType=ImageView.ScaleType.FIT_CENTER;background=ui.shape(ui.activeSurface,0);importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
@@ -671,7 +674,7 @@ class FriendsPanel(private val activity:Activity,private val baseUi:DisplayUi,pr
                     card.setOnClickListener {if(group){focusedInput=null;collection=book.str("id").take(200);collectionName=book.str("title");commonOnly=false;reset();load()}else {
                         if(infoDialog?.isShowing==true)return@setOnClickListener
                         val loader=coverLoader() ?: return@setOnClickListener
-                        infoDialog=BookInfoDialog.show(activity,ui,BookInfoDialog.Info(book.str("title"),book.str("author"),book.str("publisher"),book.str("genre"),pages,page=book.get("page")?.asInt ?: 0,owner=friendName),
+                        infoDialog=BookInfoDialog.show(activity,ui,BookInfoDialog.Info(book.str("title"),book.str("author"),book.str("publisher"),book.str("genre"),pages,page=book.get("page")?.asInt ?: 0,owner=friendName,rating=bookRating),
                             bind={img,_->loader.bind(img,book.str("cover"))},onClose={if(infoDialog?.isShowing!=true)infoDialog=null})
                     }}
                 }

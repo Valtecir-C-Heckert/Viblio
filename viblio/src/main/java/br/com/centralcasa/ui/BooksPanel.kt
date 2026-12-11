@@ -207,9 +207,10 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
         }
     }
     init { repository.recover(); settings.migrateGenreColors() }
-    fun onStart() { visible = true; handler.removeCallbacks(tick); handler.post(tick) }
-    fun onStop() { stopManualScroll();captureEditor(); captureCollectionEditor(); visible = false; handler.removeCallbacks(tick); repository.checkpoint() }
-    fun onDestroy() { datesEditor.close();goalsPanel?.close();goalsPanel=null;annualPlanPanel?.close();annualPlanPanel=null;retrospectiveDialog?.destroy();retrospectiveDialog=null;progressDialog?.dismiss();progressDialog=null;completionDialog?.dismiss();completionDialog=null;destroyed = true;refreshSpines=null; if(useAsyncShelfImages || useSpineLayout) shelfThumbnails.close(); handler.removeCallbacksAndMessages(null); worker.execute { repository.close() }; worker.shutdown() }
+    private val coverParallax = br.com.viblio.ui.CoverParallaxController(activity)
+    fun onStart() { visible = true; handler.removeCallbacks(tick); handler.post(tick); if (screen == "detail") coverParallax.resume() }
+    fun onStop() { coverParallax.pause(); stopManualScroll();captureEditor(); captureCollectionEditor(); visible = false; handler.removeCallbacks(tick); repository.checkpoint() }
+    fun onDestroy() { coverParallax.stop(); datesEditor.close();goalsPanel?.close();goalsPanel=null;annualPlanPanel?.close();annualPlanPanel=null;retrospectiveDialog?.destroy();retrospectiveDialog=null;progressDialog?.dismiss();progressDialog=null;completionDialog?.dismiss();completionDialog=null;destroyed = true;refreshSpines=null; if(useAsyncShelfImages || useSpineLayout) shelfThumbnails.close(); handler.removeCallbacksAndMessages(null); worker.execute { repository.close() }; worker.shutdown() }
     fun saveState(out: Bundle) {
         out.putBoolean("books.manualView",manualView)
         manualDraft?.let { out.putStringArrayList("books.manualDraft",ArrayList(it)) }
@@ -721,6 +722,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
     fun render(parent: LinearLayout) {
         captureEditor(); captureCollectionEditor(); timerLabel = null
         useScopedBookPalette = false
+        if (busy || screen != "detail") coverParallax.stop()
         if (busy) { ui.label(parent, "Preparando sua biblioteca…", 22, bold = true); ui.label(parent, "Aguarde a conclusão do arquivo.", 14, ui.muted); return }
         if (baseUi.rectilinear && screen in listOf("editor", "collection_editor")) {
             val book = backgroundBook()
@@ -2298,13 +2300,15 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
             layoutParams = LinearLayout.LayoutParams(ui.dp(44), ui.dp(44))
             background = ui.ripple(Color.TRANSPARENT)
         }
-        val hero = ui.column().apply { gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, ui.dp(4), 0, ui.dp(12)) }
+        val hero = ui.column().apply { gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, ui.dp(4), 0, ui.dp(12)); clipChildren = false; clipToPadding = false }
         parent.addView(hero, LinearLayout.LayoutParams(-1, -2))
         val width = detailCoverWidth()
         cover(hero, b, width, width * 3 / 2)
-        if(catalog!=null)hero.getChildAt(0).apply {contentDescription="Capa de ${b.title} · segure para trocar";setOnLongClickListener {personalCover(b);true}}
-        (hero.getChildAt(0).layoutParams as LinearLayout.LayoutParams).apply { marginEnd = 0; gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = ui.dp(12) }
-        (hero.getChildAt(0) as? ImageView)?.apply { background = ui.shape(ui.activeSurface, 3); clipToOutline = true }
+        val classicCover = hero.getChildAt(0)
+        if(catalog!=null)classicCover.apply {contentDescription="Capa de ${b.title} · segure para trocar";setOnLongClickListener {personalCover(b);true}}
+        (classicCover.layoutParams as LinearLayout.LayoutParams).apply { marginEnd = 0; gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = ui.dp(12) }
+        (classicCover as? ImageView)?.apply { background = ui.shape(ui.activeSurface, 3); clipToOutline = true }
+        coverParallax.attach(classicCover, b.id, active = visible)
         titleIdentity(hero, b.title, b.author, b.publisher)
         classificationTiles(hero, b.genre, b.selectedSubgenres, classificationColor(b))
         sagaIdentity(hero, b)
@@ -2738,6 +2742,8 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
         val hero = ui.column().apply {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(0, ui.dp(6), 0, ui.dp(20))
+            clipChildren = false
+            clipToPadding = false
         }
         parent.addView(hero, LinearLayout.LayoutParams(-1, -2))
         val width = detailCoverWidth().coerceIn(150, 178)
@@ -2754,6 +2760,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
         coverView.clipToOutline = true
         coverView.elevation = ui.dp(14).toFloat()
         (coverView as? ImageView)?.scaleType = ImageView.ScaleType.CENTER_CROP
+        coverParallax.attach(coverView, b.id, active = visible)
 
         hero.addView(
             galleryText(b.title, 25f, palette.text, serif = true).apply {

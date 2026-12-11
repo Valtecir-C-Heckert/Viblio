@@ -24,6 +24,7 @@ object BookInfoDialog {
         val isbn: String = "",
         val page: Int? = null,
         val owner: String = "",
+        val rating: Double? = null,
     )
 
     fun show(
@@ -65,6 +66,9 @@ object BookInfoDialog {
         ui.label(body, info.title.take(500), 26).apply { typeface = Typeface.create("serif", Typeface.NORMAL); gravity = Gravity.CENTER_HORIZONTAL }
         if (info.author.isNotBlank()) ui.label(body, info.author.take(200), 14, ui.muted).gravity = Gravity.CENTER_HORIZONTAL
         val facts = ui.panel(body, 12)
+        info.rating?.takeIf { it > 0.0 && it <= 5.0 }?.let { score ->
+            ui.label(facts, "★ ${FeedGrouping.formatRating(score)} / 5", 15, Color.rgb(239, 181, 95), true).tag = "book-info-rating"
+        }
         if (info.page != null) {
             val total = info.pages?.takeIf { it > 0 }; val page = info.page.coerceAtLeast(0)
             val label = if (total != null) "$page / $total páginas · ${(page.toLong() * 100 / total).coerceIn(0, 100)}%" else "$page páginas"
@@ -213,6 +217,33 @@ object BookInfoDialog {
                 },
                 LinearLayout.LayoutParams(-1, -2),
             )
+        }
+        info.rating?.takeIf { it > 0.0 && it <= 5.0 }?.let { score ->
+            val scoreText = FeedGrouping.formatRating(score)
+            val ratingRow = ui.row().apply {
+                tag = "book-info-rating"
+                gravity = Gravity.CENTER_VERTICAL
+                contentDescription = "Nota $scoreText de 5"
+            }
+            val starPx = ui.dp(15)
+            repeat(5) { idx ->
+                val fill = (score - idx).coerceIn(0.0, 1.0).toFloat()
+                ratingRow.addView(
+                    ImageView(activity).apply {
+                        setImageDrawable(br.com.centralcasa.ui.RatingStarDrawable(fill))
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    },
+                    LinearLayout.LayoutParams(starPx, starPx).apply { if (idx > 0) marginStart = ui.dp(2) },
+                )
+            }
+            ratingRow.addView(
+                mText(scoreText, 12.5f, Color.rgb(239, 181, 95), medium = true).apply {
+                    fontFeatureSettings = "tnum"
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                },
+                LinearLayout.LayoutParams(-2, -2).apply { marginStart = ui.dp(6) },
+            )
+            hero.addView(ratingRow, LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(8) })
         }
 
         // Reading progress when consulting a friend's book
