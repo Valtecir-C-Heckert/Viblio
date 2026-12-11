@@ -11,43 +11,50 @@ class CoverParallaxMathTest {
         assertEquals(0f, CoverParallaxMath.normalizeTilt(1.20f, 1.20f), 0.0001f)
         assertEquals(0f, CoverParallaxMath.normalizeTilt(1.28f, 1.20f), 0.0001f)
         assertEquals(0f, CoverParallaxMath.normalizeTilt(1.12f, 1.20f), 0.0001f)
+        assertEquals(0f, CoverParallaxMath.normalizePitch(6.95f, 6.90f), 0.0001f)
     }
 
     @Test
-    fun tiltingRightShiftsPositiveAndTiltingLeftShiftsNegativeWithinBounds() {
-        // Tilting right edge down yields negative ax relative to baseline -> positive shift right
-        val rightShift = CoverParallaxMath.normalizeTilt(-2.0f, 0f)
-        assertTrue("Expected positive shift when tilting right, got $rightShift", rightShift > 0.3f && rightShift <= 1f)
+    fun tiltingRightAndLeftAndPitchingMapCleanlyWithinBounds() {
+        val rightTilt = CoverParallaxMath.normalizeTilt(-2.0f, 0f)
+        assertTrue("Expected positive Y tilt when tilting right, got $rightTilt", rightTilt > 0.3f && rightTilt <= 1f)
 
-        // Tilting left edge down yields positive ax relative to baseline -> negative shift left
-        val leftShift = CoverParallaxMath.normalizeTilt(2.0f, 0f)
-        assertTrue("Expected negative shift when tilting left, got $leftShift", leftShift < -0.3f && leftShift >= -1f)
+        val leftTilt = CoverParallaxMath.normalizeTilt(2.0f, 0f)
+        assertTrue("Expected negative Y tilt when tilting left, got $leftTilt", leftTilt < -0.3f && leftTilt >= -1f)
 
-        // Extreme tilt clamps cleanly to [-1, 1]
+        val pitchBack = CoverParallaxMath.normalizePitch(4.5f, 7.0f)
+        assertTrue("Expected positive X pitch when tilting top back, got $pitchBack", pitchBack > 0.3f && pitchBack <= 1f)
+
         assertEquals(1f, CoverParallaxMath.normalizeTilt(-9.8f, 0f), 0.0001f)
         assertEquals(-1f, CoverParallaxMath.normalizeTilt(9.8f, 0f), 0.0001f)
     }
 
     @Test
     fun baselineCalibrationCentersAtArbitraryHoldingAngle() {
-        // Holding phone tilted at ax = -2.5 (e.g. lying on side) is centered at 0
         assertEquals(0f, CoverParallaxMath.normalizeTilt(-2.5f, -2.5f), 0.0001f)
+        assertEquals(0f, CoverParallaxMath.normalizePitch(5.0f, 5.0f), 0.0001f)
         val delta = CoverParallaxMath.normalizeTilt(-4.5f, -2.5f)
-        assertTrue("Relative tilt from angled baseline should shift right, got $delta", delta > 0.3f)
+        assertTrue("Relative tilt from angled baseline should tilt right, got $delta", delta > 0.3f)
     }
 
     @Test
     fun dampingConvergesAndStopsTickingWhenSettled() {
-        var cur = 0f
-        val target = 0.8f
-        repeat(120) { cur = CoverParallaxMath.step(cur, target) }
-        assertEquals(target, cur, 0.0001f)
-        assertFalse(CoverParallaxMath.needsTick(cur, target))
+        var cx = 0f
+        var cy = 0f
+        val tx = 0.8f
+        val ty = -0.5f
+        repeat(120) {
+            cx = CoverParallaxMath.step(cx, tx)
+            cy = CoverParallaxMath.step(cy, ty)
+        }
+        assertEquals(tx, cx, 0.0001f)
+        assertEquals(ty, cy, 0.0001f)
+        assertFalse(CoverParallaxMath.needsTick(cx, tx, cy, ty))
     }
 
     @Test
     fun nonFiniteSensorValuesReturnZeroSafely() {
         assertEquals(0f, CoverParallaxMath.normalizeTilt(Float.NaN, 0f), 0.0001f)
-        assertEquals(0f, CoverParallaxMath.normalizeTilt(Float.POSITIVE_INFINITY, 0f), 0.0001f)
+        assertEquals(0f, CoverParallaxMath.normalizePitch(Float.POSITIVE_INFINITY, 0f), 0.0001f)
     }
 }

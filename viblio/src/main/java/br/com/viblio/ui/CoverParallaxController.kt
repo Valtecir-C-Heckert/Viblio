@@ -12,29 +12,37 @@ import android.view.View
 import kotlin.math.abs
 import kotlin.math.sign
 
-/** Pure-Kotlin math for flat, upright horizontal cover parallax (JVM unit-testable). */
+/** Pure-Kotlin math for subtle 3D perspective book cover tilt (JVM unit-testable). */
 object CoverParallaxMath {
-    const val MAX_SHIFT_DP = 7f
-    const val TILT_RANGE_MS2 = 3.6f
+    const val MAX_ROTATION_Y_DEG = 9.5f
+    const val MAX_ROTATION_X_DEG = 4.5f
+    const val TILT_RANGE_X_MS2 = 3.6f
+    const val TILT_RANGE_Y_MS2 = 3.8f
     const val DEAD_ZONE = 0.04f
-    const val DAMPING = 0.085f
+    const val DAMPING = 0.10f
     const val SETTLE_EPSILON = 0.0025f
 
     /**
-     * Converts horizontal gravity reading [ax] relative to the holding baseline [baselineAx]
-     * into a smooth normalized horizontal offset in [-1f, 1f] with dead zone and gentle soft-clamp.
-     * In Android portrait coordinates, tilting the right edge down makes ax negative -> positive shift right.
+     * Converts a gravity axis reading [value] relative to the holding [baseline]
+     * into a smooth normalized tilt in [-1f, 1f] with dead zone and gentle ease-out clamp.
      */
-    fun normalizeTilt(ax: Float, baselineAx: Float): Float {
-        if (!ax.isFinite() || !baselineAx.isFinite()) return 0f
-        val raw = (-(ax - baselineAx) / TILT_RANGE_MS2).coerceIn(-1f, 1f)
+    fun normalizeAxis(value: Float, baseline: Float, rangeMs2: Float = TILT_RANGE_X_MS2): Float {
+        if (!value.isFinite() || !baseline.isFinite() || rangeMs2 <= 0f) return 0f
+        val raw = (-(value - baseline) / rangeMs2).coerceIn(-1f, 1f)
         val mag = abs(raw)
         if (mag <= DEAD_ZONE) return 0f
         val rescaled = ((mag - DEAD_ZONE) / (1f - DEAD_ZONE)).coerceIn(0f, 1f)
-        // Gentle ease-out curve so movement slows gracefully near the ±MAX_SHIFT_DP edges
         val curved = 1f - (1f - rescaled) * (1f - rescaled)
         return sign(raw) * curved
     }
+
+    /** Horizontal tilt normalization (portrait X gravity axis -> rotationY). */
+    fun normalizeTilt(ax: Float, baselineAx: Float): Float =
+        normalizeAxis(ax, baselineAx, TILT_RANGE_X_MS2)
+
+    /** Vertical pitch normalization (portrait Y gravity axis -> rotationX). */
+    fun normalizePitch(ay: Float, baselineAy: Float): Float =
+        normalizeAxis(ay, baselineAy, TILT_RANGE_Y_MS2)
 
     /** Low-pass damped step; snaps cleanly to [target] once within [SETTLE_EPSILON] so GPU stops redrawing. */
     fun step(current: Float, target: Float, alpha: Float = DAMPING): Float {
@@ -42,14 +50,15 @@ object CoverParallaxMath {
         return current + (target - current) * alpha.coerceIn(0.01f, 1f)
     }
 
-    /** Returns true when the cover still needs another vsync tick to settle. */
-    fun needsTick(current: Float, target: Float): Boolean =
-        abs(target - current) > SETTLE_EPSILON
+    /** Returns true when either 3D axis still needs another vsync tick to settle. */
+    fun needsTick(currentX: Float, targetX: Float, currentY: Float = 0f, targetY: Float = 0f): Boolean =
+        abs(targetX - currentX) > SETTLE_EPSILON || abs(targetY - currentY) > SETTLE_EPSILON
 }
 
 /**
- * Battery-friendly, sensor-driven horizontal parallax for the opened book cover card:
- * - Moves the cover flat and upright (translationX only — zero 3D skew/rotation, zero sheen).
+ * Battery-friendly, sensor-driven 3D perspective tilt for the opened book cover card:
+ * - Pivots cleanly in 3D perspective (rotationY / rotationX with gallery-lens cameraDistance,
+ *   zero sideways drift and zero artificial sheen).
  * - Uses TYPE_GRAVITY (fallback TYPE_ACCELEROMETER) at SENSOR_DELAY_UI — never uses magnetometer.
  * - Calibrates to the user's holding angle when each book is opened.
  * - Automatically disables under Android Power Save Mode or when system animations are disabled.
@@ -62,16 +71,20 @@ class CoverParallaxController(private val activity: Activity) {
     private val fallbackAccel = if (gravitySensor == null) sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) else null
     private val activeSensor = gravitySensor ?: fallbackAccel
     private val usesRawAccel = gravitySensor == null && fallbackAccel != null
-    private val maxShiftPx = CoverParallaxMath.MAX_SHIFT_DP * activity.resources.displayMetrics.density
+    private val cameraDistancePx = 6500f * activity.resources.displayMetrics.density
 
     private var coverView: View? = null
     private var currentBookKey: String = ""
     private var registered = false
     private var hasBaseline = false
     private var baselineAx = 0f
-    private var filteredAccelX = 0f
-    private var targetNorm = 0f
-    private var currentNorm = 0f
+    private var baselineAy = 0f
+    private var filteredAx = 0f
+    private var filteredAy = 0f
+    private var targetX = 0f
+    private var targetY = 0f
+    private var currentX = 0f
+    private var currentY = 0f
     private var ticking = false
 
     private val frameTick = object : Runnable {
@@ -81,9 +94,10 @@ class CoverParallaxController(private val activity: Activity) {
                 ticking = false
                 return
             }
-            currentNorm = CoverParallaxMath.step(currentNorm, targetNorm)
-            view.translationX = currentNorm * maxShiftPx
-            if (CoverParallaxMath.needsTick(currentNorm, targetNorm)) {
+            currentX = CoverParallaxMath.step(currentX, targetX)
+            currentY = CoverParallaxMath.step(currentY, targetY)
+            applyTransform(view)
+            if (CoverParallaxMath.needsTick(currentX, targetX, currentY, targetY)) {
                 view.postOnAnimation(this)
             } else {
                 ticking = false
@@ -94,27 +108,58 @@ class CoverParallaxController(private val activity: Activity) {
     private val listener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
             val rawX = event.values.getOrNull(0) ?: return
-            if (!rawX.isFinite()) return
-            val ax = if (usesRawAccel) {
-                filteredAccelX = if (!hasBaseline) rawX else filteredAccelX + (rawX - filteredAccelX) * 0.22f
-                filteredAccelX
+            val rawY = event.values.getOrNull(1) ?: return
+            if (!rawX.isFinite() || !rawY.isFinite()) return
+            val ax: Float
+            val ay: Float
+            if (usesRawAccel) {
+                if (!hasBaseline) {
+                    filteredAx = rawX
+                    filteredAy = rawY
+                } else {
+                    filteredAx += (rawX - filteredAx) * 0.22f
+                    filteredAy += (rawY - filteredAy) * 0.22f
+                }
+                ax = filteredAx
+                ay = filteredAy
             } else {
-                rawX
+                ax = rawX
+                ay = rawY
             }
             if (!hasBaseline) {
                 baselineAx = ax
+                baselineAy = ay
                 hasBaseline = true
-                targetNorm = 0f
+                targetX = 0f
+                targetY = 0f
                 return
             }
-            val nextTarget = CoverParallaxMath.normalizeTilt(ax, baselineAx)
-            if (abs(nextTarget - targetNorm) > CoverParallaxMath.SETTLE_EPSILON || CoverParallaxMath.needsTick(currentNorm, nextTarget)) {
-                targetNorm = nextTarget
+            val nextX = CoverParallaxMath.normalizeTilt(ax, baselineAx)
+            val nextY = CoverParallaxMath.normalizePitch(ay, baselineAy)
+            if (
+                abs(nextX - targetX) > CoverParallaxMath.SETTLE_EPSILON ||
+                abs(nextY - targetY) > CoverParallaxMath.SETTLE_EPSILON ||
+                CoverParallaxMath.needsTick(currentX, nextX, currentY, nextY)
+            ) {
+                targetX = nextX
+                targetY = nextY
                 scheduleTick()
             }
         }
 
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    }
+
+    private fun applyTransform(view: View) {
+        view.translationX = 0f
+        view.rotationY = currentX * CoverParallaxMath.MAX_ROTATION_Y_DEG
+        view.rotationX = currentY * CoverParallaxMath.MAX_ROTATION_X_DEG
+    }
+
+    private fun resetTransform(view: View) {
+        view.translationX = 0f
+        view.rotationY = 0f
+        view.rotationX = 0f
     }
 
     private fun isAllowed(): Boolean {
@@ -135,19 +180,22 @@ class CoverParallaxController(private val activity: Activity) {
         val prev = coverView
         if (prev != null && prev !== view) {
             prev.removeCallbacks(frameTick)
-            prev.translationX = 0f
+            resetTransform(prev)
         }
         coverView = view
+        view.cameraDistance = cameraDistancePx
         if (bookKey != currentBookKey) {
             currentBookKey = bookKey
             hasBaseline = false
-            targetNorm = 0f
-            currentNorm = 0f
+            targetX = 0f
+            targetY = 0f
+            currentX = 0f
+            currentY = 0f
         }
-        view.translationX = currentNorm * maxShiftPx
+        applyTransform(view)
         if (active) {
             register()
-            if (CoverParallaxMath.needsTick(currentNorm, targetNorm)) scheduleTick()
+            if (CoverParallaxMath.needsTick(currentX, targetX, currentY, targetY)) scheduleTick()
         } else {
             unregister()
         }
@@ -163,10 +211,14 @@ class CoverParallaxController(private val activity: Activity) {
     fun pause() {
         unregister()
         ticking = false
-        coverView?.removeCallbacks(frameTick)
-        coverView?.translationX = 0f
-        targetNorm = 0f
-        currentNorm = 0f
+        coverView?.let {
+            it.removeCallbacks(frameTick)
+            resetTransform(it)
+        }
+        targetX = 0f
+        targetY = 0f
+        currentX = 0f
+        currentY = 0f
         hasBaseline = false
     }
 
