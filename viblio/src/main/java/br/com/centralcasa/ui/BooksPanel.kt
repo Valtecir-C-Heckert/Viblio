@@ -120,6 +120,8 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
     private var celebratingCompletionBookId:String?=null
     private var celebrateCompletionAnimate=false
     private var celebrationDurationText:String?=null
+    private var celebrationStartDelayMs=0L
+    private var pendingCompletionScroll=false
     private var manualScrollDirection=0
     private val manualAutoScroll=object:Runnable {
         override fun run() {
@@ -211,7 +213,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
     init { repository.recover(); settings.migrateGenreColors() }
     fun onStart() { visible = true; handler.removeCallbacks(tick); handler.post(tick) }
     fun onStop() { stopManualScroll();captureEditor(); captureCollectionEditor(); visible = false; handler.removeCallbacks(tick); repository.checkpoint() }
-    fun onDestroy() { datesEditor.close();goalsPanel?.close();goalsPanel=null;annualPlanPanel?.close();annualPlanPanel=null;retrospectiveDialog?.destroy();retrospectiveDialog=null;progressDialog?.dismiss();progressDialog=null;celebratingCompletionBookId=null;celebrateCompletionAnimate=false;celebrationDurationText=null;destroyed = true;refreshSpines=null; if(useAsyncShelfImages || useSpineLayout) shelfThumbnails.close(); handler.removeCallbacksAndMessages(null); worker.execute { repository.close() }; worker.shutdown() }
+    fun onDestroy() { datesEditor.close();goalsPanel?.close();goalsPanel=null;annualPlanPanel?.close();annualPlanPanel=null;retrospectiveDialog?.destroy();retrospectiveDialog=null;progressDialog?.dismiss();progressDialog=null;celebratingCompletionBookId=null;celebrateCompletionAnimate=false;celebrationDurationText=null;celebrationStartDelayMs=0L;pendingCompletionScroll=false;destroyed = true;refreshSpines=null; if(useAsyncShelfImages || useSpineLayout) shelfThumbnails.close(); handler.removeCallbacksAndMessages(null); worker.execute { repository.close() }; worker.shutdown() }
     fun saveState(out: Bundle) {
         out.putBoolean("books.manualView",manualView)
         manualDraft?.let { out.putStringArrayList("books.manualDraft",ArrayList(it)) }
@@ -727,6 +729,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
             celebratingCompletionBookId = null
             celebrateCompletionAnimate = false
             celebrationDurationText = null
+            celebrationStartDelayMs = 0L
         }
         if (busy) { ui.label(parent, "Preparando sua biblioteca…", 22, bold = true); ui.label(parent, "Aguarde a conclusão do arquivo.", 14, ui.muted); return }
         if (baseUi.rectilinear && screen in listOf("editor", "collection_editor")) {
@@ -2315,6 +2318,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
             celebratingCompletionBookId = null
             celebrateCompletionAnimate = false
             celebrationDurationText = null
+            celebrationStartDelayMs = 0L
         }
         val animateNow = if (celebrating) {
             val flag = celebrateCompletionAnimate
@@ -2323,6 +2327,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
         } else {
             false
         }
+        val delayMs = if (animateNow) celebrationStartDelayMs else 0L
 
         val coverCard = FrameLayout(activity).apply {
             background = if (galleryStyle) palette.pillShape(palette.activeSurface, 6) else ui.shape(ui.activeSurface, 3)
@@ -2331,9 +2336,22 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
             contentDescription = if (catalog != null) "Capa de ${b.title} · segure para trocar" else "Capa de ${b.title}"
         }
         coverCard.addView(coverView, FrameLayout.LayoutParams(-1, -1))
-        if (celebrating) {
+        if (celebrating && animateNow) {
             coverCard.addView(
-                br.com.viblio.ui.CompletionRibbonView(activity, accentColor, palette.background, animateNow),
+                br.com.viblio.ui.CompletionCoverSheenView(activity, accentColor, delayMs),
+                FrameLayout.LayoutParams(-1, -1),
+            )
+        }
+        if (b.complete) {
+            coverCard.addView(
+                br.com.viblio.ui.CompletionRibbonView(
+                    context = activity,
+                    accentColor = accentColor,
+                    inkColor = palette.background,
+                    animateEntry = celebrating && animateNow,
+                    startDelayMs = delayMs,
+                    compactResting = !celebrating,
+                ),
                 FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { marginEnd = ui.dp(14) },
             )
         }
@@ -2345,7 +2363,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
         }
         if (celebrating && animateNow) {
             coverStage.addView(
-                br.com.viblio.ui.CompletionCoverAuraView(activity, accentColor, widthPx.toFloat(), heightPx.toFloat()),
+                br.com.viblio.ui.CompletionCoverAuraView(activity, accentColor, widthPx.toFloat(), heightPx.toFloat(), delayMs),
                 FrameLayout.LayoutParams(ui.dp(widthDp + 96), ui.dp(heightDp + 96), Gravity.CENTER),
             )
         }
@@ -2359,14 +2377,20 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
         )
         if (celebrating) {
             hero.addView(
-                br.com.viblio.ui.CompletionSealBadgeView(activity, palette, celebrationDurationText, animateNow),
+                br.com.viblio.ui.CompletionSealBadgeView(activity, palette, celebrationDurationText, animateNow, delayMs),
                 LinearLayout.LayoutParams(-2, -2).apply {
                     gravity = Gravity.CENTER_HORIZONTAL
                     bottomMargin = ui.dp(8)
                 },
             )
             if (animateNow) {
-                br.com.viblio.ui.BookCompletionAnimator.playCoverAndStars(coverCard, headerStars, hasRating = b.rating != null)
+                br.com.viblio.ui.BookCompletionAnimator.playCoverAndStars(
+                    coverView = coverCard,
+                    headerStars = headerStars,
+                    hasRating = b.rating != null,
+                    accentColor = accentColor,
+                    startDelayMs = delayMs,
+                )
             }
         }
     }
@@ -2541,7 +2565,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
                 val palette=if(repository.currentId()==b.id) ui else bookPalette(b)
                 val accent=palette.accent
                 val errorColor=0xFFE07A70.toInt()
-                fun refresh(){val scroll=activity.findViewById<ScrollView>(br.com.centralcasa.R.id.content_scroll);val position=scroll.scrollY;changed();scroll.post {scroll.scrollTo(0,position)}}
+                fun refresh(){val scroll=activity.findViewById<ScrollView>(br.com.centralcasa.R.id.content_scroll);val position=scroll.scrollY;changed();scroll.post {if(!pendingCompletionScroll)scroll.scrollTo(0,position)}}
                 fun sText(value:CharSequence,sp:Float,color:Int,medium:Boolean=false)=TextView(activity).apply {
                     text=value;textSize=sp;setTextColor(color);includeFontPadding=false
                     typeface=Typeface.create(if(medium)"sans-serif-medium" else "sans-serif",Typeface.NORMAL)
@@ -3446,16 +3470,45 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
         if (destroyed || previous.complete) return
         val updated = repository.book(previous.id) ?: return
         if (!updated.complete) return
+        val scroll = activity.findViewById<ScrollView>(br.com.centralcasa.R.id.content_scroll)
+        val currentY = scroll?.scrollY ?: 0
+        val delayMs = br.com.viblio.ui.BookCompletionChoreography.startDelayMs(
+            scrollY = currentY,
+            density = activity.resources.displayMetrics.density,
+        )
         val totalMs = repository.sessions(updated.id).sumOf { it.durationMs }
         val durationText = if (totalMs > 0L) compactReadingTime(totalMs) else null
+        pendingCompletionScroll = true
         celebratingCompletionBookId = updated.id
         celebrateCompletionAnimate = true
         celebrationDurationText = durationText
+        celebrationStartDelayMs = delayMs
         changed()
-        activity.findViewById<ScrollView>(br.com.centralcasa.R.id.content_scroll)?.post {
-            if (!destroyed && screen == "detail" && selected == updated.id) {
-                activity.findViewById<ScrollView>(br.com.centralcasa.R.id.content_scroll)?.smoothScrollTo(0, 0)
+        if (scroll != null) {
+            scroll.post {
+                pendingCompletionScroll = false
+                if (destroyed || screen != "detail" || selected != updated.id) return@post
+                val startY = scroll.scrollY.coerceAtLeast(currentY)
+                if (startY <= 0) return@post
+                if (!br.com.viblio.ui.animatorsEnabled()) {
+                    scroll.scrollTo(0, 0)
+                    return@post
+                }
+                android.animation.ValueAnimator.ofInt(startY, 0).apply {
+                    duration = (delayMs - 40L).coerceIn(200L, 360L)
+                    interpolator = android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f)
+                    addUpdateListener { anim ->
+                        if (!destroyed && screen == "detail" && selected == updated.id) {
+                            scroll.scrollTo(0, anim.animatedValue as Int)
+                        } else {
+                            anim.cancel()
+                        }
+                    }
+                    start()
+                }
             }
+        } else {
+            pendingCompletionScroll = false
         }
     }
     private fun input(parent: LinearLayout, hint: String, value: String, numeric: Boolean): EditText = EditText(activity).apply {

@@ -1,7 +1,13 @@
 package br.com.centralcasa.ui
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
@@ -9,6 +15,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import br.com.centralcasa.books.halfStarRating
+import br.com.viblio.ui.BookCompletionChoreography
+import br.com.viblio.ui.animatorsEnabled
 import java.util.Locale
 
 /** A horizontal star slider. Preview during dragging, persist only when released. */
@@ -16,6 +24,17 @@ class RatingStarsView(context: Context, initial: Double?) : View(context) {
     private var value = initial
     private var beforeGesture = initial
     private var longPressed = false
+    private var inviteWaveProgress = -1f
+    private var inviteRingAlpha = 0f
+    private var inviteAccent = Color.rgb(239, 181, 95)
+    private var waveAnimator: ValueAnimator? = null
+    private var ringAnimator: ValueAnimator? = null
+    private val ringRect = RectF()
+    private val ringFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val ringStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.1f * context.resources.displayMetrics.density
+    }
     var onRatingChanged: (Double) -> Unit = {}
     var onPreviewRating: (Double?) -> Unit = {}
     init { isClickable = true; isFocusable = true; describe() }
@@ -23,18 +42,100 @@ class RatingStarsView(context: Context, initial: Double?) : View(context) {
     private fun describe() {
         contentDescription = (value?.let { "Nota ${String.format(Locale("pt", "BR"), "%.1f", it)} de 5" } ?: "Sem nota") + ", arraste para avaliar de meio em meio ponto; segure para remover"
     }
+    fun playCompletionInvite(startDelayMs: Long = 0L, accentColor: Int = Color.rgb(239, 181, 95)) {
+        cancelCompletionInvite()
+        if (!animatorsEnabled()) return
+        inviteAccent = accentColor
+        val delay = startDelayMs.coerceAtLeast(0L)
+        waveAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            startDelay = delay
+            duration = 880L
+            addUpdateListener {
+                inviteWaveProgress = it.animatedValue as Float
+                invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    inviteWaveProgress = -1f
+                    invalidate()
+                }
+            })
+            start()
+        }
+        ringAnimator = ValueAnimator.ofFloat(0f, 3220f).apply {
+            startDelay = delay
+            duration = 3220L
+            addUpdateListener {
+                val t = it.animatedValue as Float
+                inviteRingAlpha = when {
+                    t < 320f -> (t / 320f).coerceIn(0f, 1f)
+                    t < 2720f -> 1f
+                    else -> ((3220f - t) / 500f).coerceIn(0f, 1f)
+                }
+                invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    inviteRingAlpha = 0f
+                    invalidate()
+                }
+            })
+            start()
+        }
+    }
+    private fun cancelCompletionInvite() {
+        waveAnimator?.cancel(); waveAnimator = null
+        ringAnimator?.cancel(); ringAnimator = null
+        if (inviteWaveProgress >= 0f || inviteRingAlpha > 0f) {
+            inviteWaveProgress = -1f
+            inviteRingAlpha = 0f
+            invalidate()
+        }
+    }
+    override fun onDetachedFromWindow() {
+        cancelCompletionInvite()
+        super.onDetachedFromWindow()
+    }
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         setMeasuredDimension(resolveSize(dp(160), widthMeasureSpec), resolveSize(dp(48), heightMeasureSpec))
     }
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        val density = resources.displayMetrics.density
+        if (inviteRingAlpha > 0.01f && width > 0 && height > 0) {
+            val padY = (height - dp(34)).coerceAtLeast(dp(4)) * 0.5f
+            val padX = dp(2).toFloat()
+            ringRect.set(padX, padY, width - padX, height - padY)
+            val r = Color.red(inviteAccent)
+            val g = Color.green(inviteAccent)
+            val b = Color.blue(inviteAccent)
+            val corner = ringRect.height() * 0.5f
+            ringFillPaint.color = Color.argb((inviteRingAlpha * 28f).toInt().coerceIn(0, 255), r, g, b)
+            ringStrokePaint.color = Color.argb((inviteRingAlpha * 112f).toInt().coerceIn(0, 255), r, g, b)
+            canvas.drawRoundRect(ringRect, corner, corner, ringFillPaint)
+            canvas.drawRoundRect(ringRect, corner, corner, ringStrokePaint)
+        }
         val cell = width / 5f
         val size = minOf(dp(25).toFloat(), cell - dp(4), height.toFloat()).coerceAtLeast(1f)
         repeat(5) { index ->
             val left = (cell * index + (cell - size) / 2).toInt()
             val top = ((height - size) / 2).toInt()
-            RatingStarDrawable(((value ?: 0.0) - index).toFloat()).apply {
-                setBounds(left, top, left + size.toInt(), top + size.toInt()); draw(canvas)
+            val actualFraction = ((value ?: 0.0) - index).toFloat()
+            val pulse = if (inviteWaveProgress in 0f..1f) BookCompletionChoreography.starWavePulse(inviteWaveProgress, index) else 0f
+            val drawable = RatingStarDrawable(maxOf(actualFraction, pulse)).apply {
+                setBounds(left, top, left + size.toInt(), top + size.toInt())
+            }
+            if (pulse > 0.001f) {
+                val cx = left + size * 0.5f
+                val cy = top + size * 0.5f
+                val scale = 1f + pulse * 0.26f
+                canvas.save()
+                canvas.translate(0f, -2.5f * density * pulse)
+                canvas.scale(scale, scale, cx, cy)
+                drawable.draw(canvas)
+                canvas.restore()
+            } else {
+                drawable.draw(canvas)
             }
         }
     }
@@ -44,6 +145,7 @@ class RatingStarsView(context: Context, initial: Double?) : View(context) {
         if (!isEnabled) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                cancelCompletionInvite()
                 beforeGesture = value; longPressed = false; parent?.requestDisallowInterceptTouchEvent(true)
                 preview(halfStarRating(event.x / width.coerceAtLeast(1).toDouble()))
             }
