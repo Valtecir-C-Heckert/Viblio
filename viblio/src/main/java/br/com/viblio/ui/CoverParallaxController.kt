@@ -14,12 +14,12 @@ import kotlin.math.sign
 
 /** Pure-Kotlin math for subtle 3D perspective book cover tilt (JVM unit-testable). */
 object CoverParallaxMath {
-    const val MAX_ROTATION_Y_DEG = 9.5f
-    const val MAX_ROTATION_X_DEG = 4.5f
-    const val TILT_RANGE_X_MS2 = 3.6f
-    const val TILT_RANGE_Y_MS2 = 3.8f
-    const val DEAD_ZONE = 0.04f
-    const val DAMPING = 0.10f
+    const val MAX_ROTATION_Y_DEG = 16.5f
+    const val MAX_ROTATION_X_DEG = 9.0f
+    const val TILT_RANGE_X_MS2 = 3.0f
+    const val TILT_RANGE_Y_MS2 = 3.2f
+    const val DEAD_ZONE = 0.03f
+    const val DAMPING = 0.14f
     const val SETTLE_EPSILON = 0.0025f
 
     /**
@@ -57,7 +57,7 @@ object CoverParallaxMath {
 
 /**
  * Battery-friendly, sensor-driven 3D perspective tilt for the opened book cover card:
- * - Pivots cleanly in 3D perspective (rotationY / rotationX with gallery-lens cameraDistance,
+ * - Pivots cleanly in 3D perspective (rotationY / rotationX with crisp 3D cameraDistance,
  *   zero sideways drift and zero artificial sheen).
  * - Uses TYPE_GRAVITY (fallback TYPE_ACCELEROMETER) at SENSOR_DELAY_UI — never uses magnetometer.
  * - Calibrates to the user's holding angle when each book is opened.
@@ -71,7 +71,8 @@ class CoverParallaxController(private val activity: Activity) {
     private val fallbackAccel = if (gravitySensor == null) sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) else null
     private val activeSensor = gravitySensor ?: fallbackAccel
     private val usesRawAccel = gravitySensor == null && fallbackAccel != null
-    private val cameraDistancePx = 6500f * activity.resources.displayMetrics.density
+    // 950*density gives crisp, clearly visible 3D card perspective (~25% closer than Android's 1280*density default).
+    private val cameraDistancePx = 950f * activity.resources.displayMetrics.density
 
     private var coverView: View? = null
     private var currentBookKey: String = ""
