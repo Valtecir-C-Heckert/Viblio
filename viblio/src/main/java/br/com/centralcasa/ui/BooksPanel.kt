@@ -117,7 +117,9 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
     private var heatmapMonth=java.util.Calendar.getInstance().get(java.util.Calendar.MONTH)+1
     private var heatmapSelectedDay:String?=null
     private var progressDialog:android.app.Dialog?=null
-    private var completionDialog:android.app.Dialog?=null
+    private var celebratingCompletionBookId:String?=null
+    private var celebrateCompletionAnimate=false
+    private var celebrationDurationText:String?=null
     private var manualScrollDirection=0
     private val manualAutoScroll=object:Runnable {
         override fun run() {
@@ -177,7 +179,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
     fun currentReadingThumbnail(): android.graphics.Bitmap? = repository.current()?.let { images.thumbnail(it.cover) }
     val isCurrentReading get()=isDetail && selected!=null && selected==repository.current()?.id
     val isEditor get() = screen in listOf("editor", "collection_editor")
-    val canReplaceLibrary get() = !isEditor && manualDraft==null && !busy && (progressDialog?.isShowing!=true) && (completionDialog?.isShowing!=true) && (goalsPanel?.isEditing!=true) && (annualPlanPanel?.isEditing!=true) && !datesEditor.isEditing
+    val canReplaceLibrary get() = !isEditor && manualDraft==null && !busy && (progressDialog?.isShowing!=true) && (goalsPanel?.isEditing!=true) && (annualPlanPanel?.isEditing!=true) && !datesEditor.isEditing
     private var editingGenre = ""
     private val editingSubgenres = mutableListOf<String>()
     private var subgenreInput: AutoCompleteTextView? = null
@@ -207,10 +209,9 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
         }
     }
     init { repository.recover(); settings.migrateGenreColors() }
-    private val coverParallax = br.com.viblio.ui.CoverParallaxController(activity)
-    fun onStart() { visible = true; handler.removeCallbacks(tick); handler.post(tick); if (screen == "detail") coverParallax.resume() }
-    fun onStop() { coverParallax.pause(); stopManualScroll();captureEditor(); captureCollectionEditor(); visible = false; handler.removeCallbacks(tick); repository.checkpoint() }
-    fun onDestroy() { coverParallax.stop(); datesEditor.close();goalsPanel?.close();goalsPanel=null;annualPlanPanel?.close();annualPlanPanel=null;retrospectiveDialog?.destroy();retrospectiveDialog=null;progressDialog?.dismiss();progressDialog=null;completionDialog?.dismiss();completionDialog=null;destroyed = true;refreshSpines=null; if(useAsyncShelfImages || useSpineLayout) shelfThumbnails.close(); handler.removeCallbacksAndMessages(null); worker.execute { repository.close() }; worker.shutdown() }
+    fun onStart() { visible = true; handler.removeCallbacks(tick); handler.post(tick) }
+    fun onStop() { stopManualScroll();captureEditor(); captureCollectionEditor(); visible = false; handler.removeCallbacks(tick); repository.checkpoint() }
+    fun onDestroy() { datesEditor.close();goalsPanel?.close();goalsPanel=null;annualPlanPanel?.close();annualPlanPanel=null;retrospectiveDialog?.destroy();retrospectiveDialog=null;progressDialog?.dismiss();progressDialog=null;celebratingCompletionBookId=null;celebrateCompletionAnimate=false;celebrationDurationText=null;destroyed = true;refreshSpines=null; if(useAsyncShelfImages || useSpineLayout) shelfThumbnails.close(); handler.removeCallbacksAndMessages(null); worker.execute { repository.close() }; worker.shutdown() }
     fun saveState(out: Bundle) {
         out.putBoolean("books.manualView",manualView)
         manualDraft?.let { out.putStringArrayList("books.manualDraft",ArrayList(it)) }
@@ -722,7 +723,11 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
     fun render(parent: LinearLayout) {
         captureEditor(); captureCollectionEditor(); timerLabel = null
         useScopedBookPalette = false
-        if (busy || screen != "detail") coverParallax.stop()
+        if (busy || screen != "detail" || selected != celebratingCompletionBookId) {
+            celebratingCompletionBookId = null
+            celebrateCompletionAnimate = false
+            celebrationDurationText = null
+        }
         if (busy) { ui.label(parent, "Preparando sua biblioteca…", 22, bold = true); ui.label(parent, "Aguarde a conclusão do arquivo.", 14, ui.muted); return }
         if (baseUi.rectilinear && screen in listOf("editor", "collection_editor")) {
             val book = backgroundBook()
@@ -1970,8 +1975,8 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
     private fun weightedActionOn(parent: LinearLayout, text: String, description: String, action: () -> Unit) = ui.action(parent, text, onClick = action).apply {
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = ui.dp(6); bottomMargin = ui.dp(8) }; contentDescription = description
     }
-    private fun stars(parent: LinearLayout, rating: Double?, save: (Double?) -> Unit) {
-        val line = ui.row().apply { gravity = Gravity.CENTER }
+    private fun stars(parent: LinearLayout, rating: Double?, save: (Double?) -> Unit): RatingStarsView {
+        val line = ui.row().apply { gravity = Gravity.CENTER; clipChildren = false; clipToPadding = false }
         parent.addView(line, if (parent.orientation == LinearLayout.HORIZONTAL) LinearLayout.LayoutParams(0, -2, 1f) else LinearLayout.LayoutParams(-1, -2))
         val slider = RatingStarsView(activity, rating).apply {
             onRatingChanged = { value -> attempt { save(value); changed() } }
@@ -1981,6 +1986,7 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
             }
         }
         line.addView(slider, LinearLayout.LayoutParams(ui.dp(150), ui.dp(48)))
+        return slider
     }
     private fun titleIdentity(parent: LinearLayout, title: String, author: String, publisher: String) {
         ui.label(parent, title, 28).apply {
@@ -2279,6 +2285,91 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
         } }
         ui.action(parent, "Cancelar") { back() }
     }
+    private fun mountDetailCoverHero(
+        parent: LinearLayout,
+        hero: LinearLayout,
+        b: LibraryBook,
+        widthDp: Int,
+        bottomMarginDp: Int,
+        palette: DisplayUi,
+        accentColor: Int,
+        galleryStyle: Boolean,
+        headerStars: RatingStarsView?,
+    ) {
+        parent.clipChildren = false
+        parent.clipToPadding = false
+        val heightDp = widthDp * 3 / 2
+        val widthPx = ui.dp(widthDp)
+        val heightPx = ui.dp(heightDp)
+
+        val scratch = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        cover(scratch, b, widthDp, heightDp)
+        val coverView = scratch.getChildAt(0)
+        scratch.removeView(coverView)
+        coverView.background = null
+        if (galleryStyle) (coverView as? ImageView)?.scaleType = ImageView.ScaleType.CENTER_CROP
+        coverView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+
+        val celebrating = celebratingCompletionBookId == b.id && b.complete
+        if (celebratingCompletionBookId == b.id && !b.complete) {
+            celebratingCompletionBookId = null
+            celebrateCompletionAnimate = false
+            celebrationDurationText = null
+        }
+        val animateNow = if (celebrating) {
+            val flag = celebrateCompletionAnimate
+            celebrateCompletionAnimate = false
+            flag
+        } else {
+            false
+        }
+
+        val coverCard = FrameLayout(activity).apply {
+            background = if (galleryStyle) palette.pillShape(palette.activeSurface, 6) else ui.shape(ui.activeSurface, 3)
+            clipToOutline = true
+            if (galleryStyle) elevation = ui.dp(14).toFloat()
+            contentDescription = if (catalog != null) "Capa de ${b.title} · segure para trocar" else "Capa de ${b.title}"
+        }
+        coverCard.addView(coverView, FrameLayout.LayoutParams(-1, -1))
+        if (celebrating) {
+            coverCard.addView(
+                br.com.viblio.ui.CompletionRibbonView(activity, accentColor, palette.background, animateNow),
+                FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { marginEnd = ui.dp(14) },
+            )
+        }
+        br.com.viblio.ui.CoverTouchTilt.attach(coverCard, if (catalog != null) ({ personalCover(b) }) else null)
+
+        val coverStage = FrameLayout(activity).apply {
+            clipChildren = false
+            clipToPadding = false
+        }
+        if (celebrating && animateNow) {
+            coverStage.addView(
+                br.com.viblio.ui.CompletionCoverAuraView(activity, accentColor, widthPx.toFloat(), heightPx.toFloat()),
+                FrameLayout.LayoutParams(ui.dp(widthDp + 96), ui.dp(heightDp + 96), Gravity.CENTER),
+            )
+        }
+        coverStage.addView(coverCard, FrameLayout.LayoutParams(widthPx, heightPx, Gravity.CENTER))
+        hero.addView(
+            coverStage,
+            LinearLayout.LayoutParams(widthPx, heightPx).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = ui.dp(if (celebrating) 10 else bottomMarginDp)
+            },
+        )
+        if (celebrating) {
+            hero.addView(
+                br.com.viblio.ui.CompletionSealBadgeView(activity, palette, celebrationDurationText, animateNow),
+                LinearLayout.LayoutParams(-2, -2).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    bottomMargin = ui.dp(8)
+                },
+            )
+            if (animateNow) {
+                br.com.viblio.ui.BookCompletionAnimator.playCoverAndStars(coverCard, headerStars, hasRating = b.rating != null)
+            }
+        }
+    }
     private fun detail(parent: LinearLayout) {
         val b = selected?.let(repository::book)
         if (b == null) { screen = "library"; library(parent); return }
@@ -2286,14 +2377,14 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
             detailGallery(parent, b)
             return
         }
-        val header = row(parent)
+        val header = row(parent).apply { clipChildren = false; clipToPadding = false }
         ui.action(header, "") { backFromDetail() }.apply {
             setCompoundDrawables(ui.symbol("back"), null, null, null)
             contentDescription = "Voltar"
             layoutParams = LinearLayout.LayoutParams(ui.dp(44), ui.dp(44))
             background = ui.ripple(Color.TRANSPARENT)
         }
-        stars(header, b.rating) { value -> repository.setRating(b.id, value) }
+        val headerStars = stars(header, b.rating) { value -> repository.setRating(b.id, value) }
         ui.action(header, "") { bookMenu(b) }.apply {
             setCompoundDrawables(null, null, ui.symbol("more"), null)
             contentDescription = "Opções do livro"
@@ -2302,13 +2393,17 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
         }
         val hero = ui.column().apply { gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, ui.dp(4), 0, ui.dp(12)); clipChildren = false; clipToPadding = false }
         parent.addView(hero, LinearLayout.LayoutParams(-1, -2))
-        val width = detailCoverWidth()
-        cover(hero, b, width, width * 3 / 2)
-        val classicCover = hero.getChildAt(0)
-        if(catalog!=null)classicCover.apply {contentDescription="Capa de ${b.title} · segure para trocar";setOnLongClickListener {personalCover(b);true}}
-        (classicCover.layoutParams as LinearLayout.LayoutParams).apply { marginEnd = 0; gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = ui.dp(12) }
-        (classicCover as? ImageView)?.apply { background = ui.shape(ui.activeSurface, 3); clipToOutline = true }
-        coverParallax.attach(classicCover, b.id, active = visible)
+        mountDetailCoverHero(
+            parent = parent,
+            hero = hero,
+            b = b,
+            widthDp = detailCoverWidth(),
+            bottomMarginDp = 12,
+            palette = ui,
+            accentColor = readingAccent(b),
+            galleryStyle = false,
+            headerStars = headerStars,
+        )
         titleIdentity(hero, b.title, b.author, b.publisher)
         classificationTiles(hero, b.genre, b.selectedSubgenres, classificationColor(b))
         sagaIdentity(hero, b)
@@ -2723,14 +2818,14 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
             }
         }
 
-        val header = row(parent)
+        val header = row(parent).apply { clipChildren = false; clipToPadding = false }
         ui.action(header, "") { backFromDetail() }.apply {
             setCompoundDrawables(palette.symbol("back", accent), null, null, null)
             contentDescription = "Voltar"
             layoutParams = LinearLayout.LayoutParams(ui.dp(44), ui.dp(44))
             background = ui.ripple(Color.TRANSPARENT)
         }
-        stars(header, b.rating) { value -> repository.setRating(b.id, value) }
+        val headerStars = stars(header, b.rating) { value -> repository.setRating(b.id, value) }
         ui.action(header, "") { bookMenu(b) }.apply {
             setCompoundDrawables(null, null, palette.symbol("more", accent), null)
             contentDescription = "Opções do livro"
@@ -2746,21 +2841,17 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
             clipToPadding = false
         }
         parent.addView(hero, LinearLayout.LayoutParams(-1, -2))
-        val width = detailCoverWidth().coerceIn(150, 178)
-        cover(hero, b, width, width * 3 / 2)
-        val coverView = hero.getChildAt(0)
-        if (catalog != null) coverView.apply {
-            contentDescription = "Capa de ${b.title} · segure para trocar"
-            setOnLongClickListener { personalCover(b); true }
-        }
-        (coverView.layoutParams as LinearLayout.LayoutParams).apply {
-            marginEnd = 0; gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = ui.dp(14)
-        }
-        coverView.background = palette.pillShape(palette.activeSurface, 6)
-        coverView.clipToOutline = true
-        coverView.elevation = ui.dp(14).toFloat()
-        (coverView as? ImageView)?.scaleType = ImageView.ScaleType.CENTER_CROP
-        coverParallax.attach(coverView, b.id, active = visible)
+        mountDetailCoverHero(
+            parent = parent,
+            hero = hero,
+            b = b,
+            widthDp = detailCoverWidth().coerceIn(150, 178),
+            bottomMarginDp = 14,
+            palette = palette,
+            accentColor = accent,
+            galleryStyle = true,
+            headerStars = headerStars,
+        )
 
         hero.addView(
             galleryText(b.title, 25f, palette.text, serif = true).apply {
@@ -3355,25 +3446,17 @@ class BooksPanel(private val activity: Activity, private val baseUi: DisplayUi, 
         if (destroyed || previous.complete) return
         val updated = repository.book(previous.id) ?: return
         if (!updated.complete) return
-        val palette = if (repository.currentId() == updated.id) ui else bookPalette(updated)
         val totalMs = repository.sessions(updated.id).sumOf { it.durationMs }
         val durationText = if (totalMs > 0L) compactReadingTime(totalMs) else null
-        val coverBmp = updated.cover.takeIf(String::isNotBlank)?.let { images.thumbnail(it) }
-        completionDialog?.dismiss()
-        val shown = br.com.viblio.ui.BookCompletionDialog.show(
-            activity = activity,
-            palette = palette,
-            title = updated.title,
-            author = updated.author,
-            coverBitmap = coverBmp,
-            totalDurationText = durationText,
-            initialRating = updated.rating,
-        ) { value ->
-            repository.setRating(updated.id, value)
-            changed()
+        celebratingCompletionBookId = updated.id
+        celebrateCompletionAnimate = true
+        celebrationDurationText = durationText
+        changed()
+        activity.findViewById<ScrollView>(br.com.centralcasa.R.id.content_scroll)?.post {
+            if (!destroyed && screen == "detail" && selected == updated.id) {
+                activity.findViewById<ScrollView>(br.com.centralcasa.R.id.content_scroll)?.smoothScrollTo(0, 0)
+            }
         }
-        completionDialog = shown
-        shown?.setOnDismissListener { if (completionDialog === shown) completionDialog = null }
     }
     private fun input(parent: LinearLayout, hint: String, value: String, numeric: Boolean): EditText = EditText(activity).apply {
         this.hint = hint; setText(value); setTextColor(ui.text); setHintTextColor(ui.muted); textSize = 14f
