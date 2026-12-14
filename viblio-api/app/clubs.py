@@ -52,6 +52,8 @@ class Stage(Input):
         now=datetime.now(timezone.utc)
         if v.tzinfo is None or not datetime(1970,1,1,tzinfo=timezone.utc)<=v<=now+timedelta(days=730):raise ValueError('Data de discussão inválida.')
         return v
+class StageLock(Input):
+    locked:StrictBool
 class Message(Input):
     body:str=Field(min_length=1,max_length=2000)
     reply_to_id:int|None=Field(default=None,ge=1,strict=True)
@@ -161,16 +163,19 @@ def mount_clubs(app,connect,storage,current):
             FROM public.viblio_club_proposals b LEFT JOIN public.viblio_users pu ON pu.id=b.proposed_by
             LEFT JOIN public.viblio_club_votes v ON v.proposal_id=b.id LEFT JOIN public.viblio_club_members m ON m.user_id=v.user_id AND m.club_id=%s
             WHERE b.round_id=%s GROUP BY b.id,pu.username ORDER BY votes DESC,b.title LIMIT 30""",(u,c,round['id'])).fetchall()
-        stages=db.execute("""SELECT s.id,s.page_limit,s.discuss_at,(s.is_open OR s.discuss_at<=now()) is_open,
-            (SELECT count(*) FROM public.viblio_club_messages m WHERE m.stage_id=s.id) comments,
-            CASE WHEN (s.is_open OR s.discuss_at<=now()) THEN
+        stages=db.execute("""SELECT s.id,s.page_limit,s.discuss_at,s.is_locked,
+            (NOT s.is_locked AND (s.is_open OR s.discuss_at<=now())) is_open,
+            CASE WHEN ((NOT s.is_locked AND (s.is_open OR s.discuss_at<=now())) OR %s='admin') THEN
+                (SELECT count(*) FROM public.viblio_club_messages m WHERE m.stage_id=s.id)
+            ELSE 0 END comments,
+            CASE WHEN (NOT s.is_locked AND (s.is_open OR s.discuss_at<=now())) THEN
                 (SELECT count(*) FROM public.viblio_club_messages m WHERE m.stage_id=s.id AND m.user_id<>%s AND m.id>coalesce(sr.last_read_message_id,0))
             ELSE 0 END unread
             FROM public.viblio_club_stages s
             LEFT JOIN public.viblio_club_stage_reads sr ON sr.stage_id=s.id AND sr.user_id=%s
-            WHERE s.round_id=%s ORDER BY s.page_limit LIMIT 20""",(u,u,round['id'])).fetchall()
+            WHERE s.round_id=%s ORDER BY s.page_limit LIMIT 20""",(role['role'],u,u,round['id'])).fetchall()
         history=db.execute('SELECT r.id,r.state,r.due_at,r.completed_at,b.title,b.author,b.cover IS NOT NULL has_cover,b.id proposal_id FROM public.viblio_club_rounds r LEFT JOIN public.viblio_club_proposals b ON b.id=r.selected_id WHERE r.club_id=%s ORDER BY r.created_at DESC LIMIT 100',(c,)).fetchall()
-        return dict(id=str(c),name=role['club_name'],role=role['role'],round=dict(id=str(round['id']),state=round['state'],selected_id=str(round['selected_id']) if round['selected_id'] else None,due_at=round['due_at'],started_at=round['started_at'],completed_at=round['completed_at']),members=[dict(id=str(m['id']),username=m['username'],avatar=avatar_url(m['id'],m.get('avatar_hash')),role=m['role'],status=m['status'],page=m['page']) for m in members],proposals=[dict(id=str(p['id']),title=p['title'],author=p['author'],pages=p['pages'],proposed_by=p['proposed_by'] or '',votes=p['votes'],mine=p['mine'],cover=f"/v1/clubs/{c}/proposals/{p['id']}/cover" if p['has_cover'] else '',catalog_id=p['catalog_id'] or '',own_book_id=p['book_id'] if p['owner_id']==u else '') for p in proposals],stages=[dict(id=str(s['id']),page_limit=s['page_limit'],discuss_at=s['discuss_at'],is_open=s['is_open'],comments=s['comments'],unread=s['unread']) for s in stages],history=[dict(id=str(h['id']),state=h['state'],title=h['title'],author=h['author'],due_at=h['due_at'],completed_at=h['completed_at'],cover=f"/v1/clubs/{c}/proposals/{h['proposal_id']}/cover" if h['has_cover'] else '') for h in history])
+        return dict(id=str(c),name=role['club_name'],role=role['role'],round=dict(id=str(round['id']),state=round['state'],selected_id=str(round['selected_id']) if round['selected_id'] else None,due_at=round['due_at'],started_at=round['started_at'],completed_at=round['completed_at']),members=[dict(id=str(m['id']),username=m['username'],avatar=avatar_url(m['id'],m.get('avatar_hash')),role=m['role'],status=m['status'],page=m['page']) for m in members],proposals=[dict(id=str(p['id']),title=p['title'],author=p['author'],pages=p['pages'],proposed_by=p['proposed_by'] or '',votes=p['votes'],mine=p['mine'],cover=f"/v1/clubs/{c}/proposals/{p['id']}/cover" if p['has_cover'] else '',catalog_id=p['catalog_id'] or '',own_book_id=p['book_id'] if p['owner_id']==u else '') for p in proposals],stages=[dict(id=str(s['id']),page_limit=s['page_limit'],discuss_at=s['discuss_at'],is_open=s['is_open'],is_locked=bool(s['is_locked']),comments=s['comments'],unread=s['unread']) for s in stages],history=[dict(id=str(h['id']),state=h['state'],title=h['title'],author=h['author'],due_at=h['due_at'],completed_at=h['completed_at'],cover=f"/v1/clubs/{c}/proposals/{h['proposal_id']}/cover" if h['has_cover'] else '') for h in history])
     @app.get('/v1/clubs')
     def clubs(user=Depends(current)):
         with connect() as db:rows=db.execute("""SELECT c.id,c.name,m.role,m.status,r.state,r.due_at,
@@ -181,9 +186,9 @@ def mount_clubs(app,connect,storage,current):
             (SELECT count(*) FROM public.viblio_club_stages s
                 JOIN public.viblio_club_messages msg ON msg.stage_id=s.id
                 LEFT JOIN public.viblio_club_stage_reads sr ON sr.stage_id=s.id AND sr.user_id=%s
-                WHERE s.round_id=r.id AND (s.is_open OR s.discuss_at<=now())
+                WHERE s.round_id=r.id AND NOT s.is_locked AND (s.is_open OR s.discuss_at<=now())
                 AND msg.user_id<>%s AND msg.id>coalesce(sr.last_read_message_id,0)) unread_count,
-            st.id stage_id,st.stage_index,st.page_limit stage_page_limit,st.is_open stage_is_open,st.discuss_at stage_discuss_at,
+            st.id stage_id,st.stage_index,st.page_limit stage_page_limit,st.is_open stage_is_open,st.is_locked stage_is_locked,st.discuss_at stage_discuss_at,
             (SELECT count(*) FROM public.viblio_club_proposals p WHERE p.round_id=r.id) proposal_count,
             (SELECT count(*) FROM public.viblio_club_votes v JOIN public.viblio_club_members vm ON vm.club_id=c.id AND vm.user_id=v.user_id AND vm.status='active' WHERE v.round_id=r.id) vote_count
             FROM public.viblio_clubs c JOIN public.viblio_club_members m ON m.club_id=c.id
@@ -198,9 +203,9 @@ def mount_clubs(app,connect,storage,current):
                 AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(s.snapshot->'library'->'collections') parent WHERE parent->>'id'=e->>'collectionId' AND coalesce(parent->>'archived','false')='true') LIMIT 1) book
                 FROM public.viblio_library_bases s WHERE s.user_id=m.user_id AND my_p.book_id IS NOT NULL AND r.state='reading' ORDER BY revision DESC LIMIT 1) my_live ON true
             LEFT JOIN LATERAL (
-                SELECT s.id,s.page_limit,s.discuss_at,(s.is_open OR s.discuss_at<=now()) is_open,s.stage_index
-                FROM (SELECT id,page_limit,discuss_at,is_open,row_number() OVER (ORDER BY page_limit) stage_index FROM public.viblio_club_stages WHERE round_id=r.id) s
-                ORDER BY (s.is_open OR s.discuss_at<=now()) DESC, CASE WHEN (s.is_open OR s.discuss_at<=now()) THEN -s.page_limit ELSE s.page_limit END ASC
+                SELECT s.id,s.page_limit,s.discuss_at,s.is_locked,(NOT s.is_locked AND (s.is_open OR s.discuss_at<=now())) is_open,s.stage_index
+                FROM (SELECT id,page_limit,discuss_at,is_open,is_locked,row_number() OVER (ORDER BY page_limit) stage_index FROM public.viblio_club_stages WHERE round_id=r.id) s
+                ORDER BY (NOT s.is_locked AND (s.is_open OR s.discuss_at<=now())) DESC, CASE WHEN (NOT s.is_locked AND (s.is_open OR s.discuss_at<=now())) THEN -s.page_limit ELSE s.page_limit END ASC
                 LIMIT 1
             ) st ON r.state='reading'
             WHERE m.user_id=%s ORDER BY c.created_at DESC LIMIT 50""",(user['id'],user['id'],user['id'])).fetchall()
@@ -213,7 +218,7 @@ def mount_clubs(app,connect,storage,current):
                 invited_by=r['invited_by'] if not active and r['invited_by'] else None,
                 member_count=r['member_count'] if active else None,
                 unread_count=r['unread_count'] if active else 0,
-                stage=dict(id=str(r['stage_id']),index=r['stage_index'],page_limit=r['stage_page_limit'],is_open=r['stage_is_open'],discuss_at=r['stage_discuss_at']) if active and r['stage_id'] else None,
+                stage=dict(id=str(r['stage_id']),index=r['stage_index'],page_limit=r['stage_page_limit'],is_open=r['stage_is_open'],is_locked=bool(r['stage_is_locked']),discuss_at=r['stage_discuss_at']) if active and r['stage_id'] else None,
                 voting=dict(proposals=r['proposal_count'],votes=r['vote_count']) if active and r['state']=='voting' else None,
                 book=dict(title=r['title'],author=r['author'],pages=r['pages'],cover=f"/v1/clubs/{r['id']}/proposals/{r['proposal_id']}/cover" if r['has_cover'] else '',catalog_id=r['catalog_id'] or '',own_book_id=r['proposal_book_id'] if r['proposal_owner_id']==user['id'] else '') if active and r['title'] else None,
             )
@@ -353,7 +358,7 @@ def mount_clubs(app,connect,storage,current):
         with connect() as db:
             access(db,c,user['id'],True);r=latest(db,c)
             if r['state']!='reading':raise HTTPException(409,'Não há leitura em andamento.')
-            if body.shift_stages:db.execute('UPDATE public.viblio_club_stages SET discuss_at=greatest(now(),discuss_at+(%s-%s::timestamptz)) WHERE round_id=%s AND discuss_at>now() AND NOT is_open',(body.due_at,r['due_at'],r['id']))
+            if body.shift_stages:db.execute('UPDATE public.viblio_club_stages SET discuss_at=greatest(now(),discuss_at+(%s-%s::timestamptz)) WHERE round_id=%s AND discuss_at>now() AND NOT is_open AND NOT is_locked',(body.due_at,r['due_at'],r['id']))
             elif db.execute('SELECT 1 FROM public.viblio_club_stages WHERE round_id=%s AND discuss_at>%s LIMIT 1',(r['id'],body.due_at)).fetchone():raise HTTPException(422,'Ajuste também as discussões que ultrapassam esse prazo.')
             db.execute('UPDATE public.viblio_club_rounds SET due_at=%s WHERE id=%s',(body.due_at,r['id']))
             club_event(db,r['id'],user['id'],'schedule',dict(due_at=body.due_at.isoformat()))
@@ -386,7 +391,8 @@ def mount_clubs(app,connect,storage,current):
             if body.page_limit>pages or body.discuss_at>r['due_at']:raise HTTPException(422,'Confira o limite de páginas e a data dentro do prazo do livro.')
             if db.execute('SELECT count(*) n FROM public.viblio_club_stages WHERE round_id=%s',(r['id'],)).fetchone()['n']>=20:raise HTTPException(409,'Limite de 20 etapas.')
             if db.execute('SELECT id FROM public.viblio_club_stages WHERE round_id=%s AND page_limit=%s',(r['id'],body.page_limit)).fetchone():raise HTTPException(409,'Essa página já tem uma etapa.')
-            identifier=uuid.uuid4();db.execute('INSERT INTO public.viblio_club_stages(id,round_id,page_limit,discuss_at,is_open) VALUES (%s,%s,%s,%s,%s)',(identifier,r['id'],body.page_limit,body.discuss_at,body.is_open))
+            locked_flag=(not body.is_open) and (body.discuss_at<=datetime.now(timezone.utc))
+            identifier=uuid.uuid4();db.execute('INSERT INTO public.viblio_club_stages(id,round_id,page_limit,discuss_at,is_open,is_locked) VALUES (%s,%s,%s,%s,%s,%s)',(identifier,r['id'],body.page_limit,body.discuss_at,body.is_open,locked_flag))
             club_event(db,r['id'],user['id'],'stage',dict(stage_id=str(identifier),page_limit=body.page_limit))
         return dict(id=str(identifier))
     @app.patch('/v1/clubs/{c}/stages/{identifier}')
@@ -398,9 +404,20 @@ def mount_clubs(app,connect,storage,current):
             if r['state']!='reading':raise HTTPException(409,'Não é possível editar etapas de uma leitura encerrada.')
             if body.page_limit>r['pages'] or body.discuss_at>r['due_at']:raise HTTPException(422,'Confira o limite de páginas e a data dentro do prazo do livro.')
             if body.page_limit!=r['page_limit'] and db.execute('SELECT id FROM public.viblio_club_stages WHERE round_id=%s AND page_limit=%s AND id<>%s',(r['round_id'],body.page_limit,identifier)).fetchone():raise HTTPException(409,'Essa página já tem uma etapa.')
-            db.execute('UPDATE public.viblio_club_stages SET page_limit=%s,discuss_at=%s,is_open=%s WHERE id=%s',(body.page_limit,body.discuss_at,body.is_open,identifier))
+            locked_flag=(not body.is_open) and (body.discuss_at<=datetime.now(timezone.utc))
+            db.execute('UPDATE public.viblio_club_stages SET page_limit=%s,discuss_at=%s,is_open=%s,is_locked=%s WHERE id=%s',(body.page_limit,body.discuss_at,body.is_open,locked_flag,identifier))
         events.publish(c,identifier)
         return dict(ok=True)
+    @app.patch('/v1/clubs/{c}/stages/{identifier}/lock')
+    def lock_stage(c:uuid.UUID,identifier:uuid.UUID,body:StageLock,user=Depends(current)):
+        with connect() as db:
+            access(db,c,user['id'],True)
+            r=db.execute('SELECT s.id,s.page_limit,s.discuss_at,r.state FROM public.viblio_club_stages s JOIN public.viblio_club_rounds r ON r.id=s.round_id WHERE s.id=%s AND r.club_id=%s',(identifier,c)).fetchone()
+            if not r:raise HTTPException(404,'Etapa não encontrada.')
+            if r['state']!='reading':raise HTTPException(409,'Não é possível alterar etapas de uma leitura encerrada.')
+            db.execute('UPDATE public.viblio_club_stages SET is_locked=%s,is_open=%s WHERE id=%s',(body.locked,not body.locked,identifier))
+        events.publish(c,identifier)
+        return dict(ok=True,stage=dict(id=str(identifier),page_limit=r['page_limit'],discuss_at=r['discuss_at'],is_open=not body.locked,is_locked=bool(body.locked),round_state=r['state']))
     @app.delete('/v1/clubs/{c}/stages/{identifier}')
     def delete_stage(c:uuid.UUID,identifier:uuid.UUID,user=Depends(current)):
         with connect() as db:
@@ -412,7 +429,7 @@ def mount_clubs(app,connect,storage,current):
         events.publish(c,identifier)
         return dict(ok=True)
     def discussion(db,c,s,u,lock=True):
-        role=access(db,c,u,lock=lock);r=db.execute('SELECT s.page_limit,s.discuss_at,s.round_id,(s.is_open OR s.discuss_at<=now()) opened FROM public.viblio_club_stages s JOIN public.viblio_club_rounds r ON r.id=s.round_id WHERE s.id=%s AND r.club_id=%s',(s,c)).fetchone()
+        role=access(db,c,u,lock=lock);r=db.execute('SELECT s.page_limit,s.discuss_at,s.round_id,s.is_locked,r.state round_state,(NOT s.is_locked AND (s.is_open OR s.discuss_at<=now())) opened FROM public.viblio_club_stages s JOIN public.viblio_club_rounds r ON r.id=s.round_id WHERE s.id=%s AND r.club_id=%s',(s,c)).fetchone()
         if not r:raise HTTPException(404,'Etapa não encontrada.')
         return r,role
     @app.get('/v1/clubs/{c}/stages/{identifier}/events')
@@ -429,7 +446,7 @@ def mount_clubs(app,connect,storage,current):
                     JOIN public.viblio_club_stages s ON s.round_id=r.id
                     WHERE session.token_hash=%s AND session.user_id=%s AND session.expires_at>now()
                     AND m.club_id=%s AND m.status='active' AND s.id=%s
-                    AND (s.is_open OR s.discuss_at<=now())""",(token_hash,user['id'],c,identifier)).fetchone()
+                    AND ((NOT s.is_locked AND (s.is_open OR s.discuss_at<=now())) OR m.role='admin')""",(token_hash,user['id'],c,identifier)).fetchone()
             return bool(valid)
         if not await run_in_threadpool(authorized):raise HTTPException(403,'Discussão indisponível para esta conta.')
         key,queue=events.subscribe(c,identifier,user['id'])
@@ -451,7 +468,7 @@ def mount_clubs(app,connect,storage,current):
     def messages(c:uuid.UUID,identifier:uuid.UUID,before:int|None=Query(None,ge=1,le=2**63-1),user=Depends(current)):
         with connect() as db:
             r,role=discussion(db,c,identifier,user['id'],lock=False)
-            if not r['opened']:raise HTTPException(403,'A discussão ainda não abriu.')
+            if not r['opened'] and role['role']!='admin':raise HTTPException(403,'A conversa está bloqueada ou ainda não abriu.')
             rows=db.execute("""SELECT m.id,m.user_id,u.username,u.avatar_hash,m.body,m.sent_at,m.has_spoiler,
                 p.id reply_id,pu.username reply_username,p.body reply_body,coalesce(p.has_spoiler,false) reply_has_spoiler
                 FROM public.viblio_club_messages m
@@ -468,7 +485,7 @@ def mount_clubs(app,connect,storage,current):
             hidden=bool(row['reply_has_spoiler'])
             return dict(id=row['reply_id'],username=row['reply_username'],body='' if hidden else row['reply_body'][:120],has_spoiler=hidden)
         return dict(
-            stage=dict(id=str(identifier),page_limit=r['page_limit'],discuss_at=r['discuss_at'],is_open=r['opened']),
+            stage=dict(id=str(identifier),page_limit=r['page_limit'],discuss_at=r['discuss_at'],is_open=r['opened'],is_locked=bool(r['is_locked']),round_state=r['round_state']),
             items=[dict(
                 id=row['id'],user_id=str(row['user_id']),username=row['username'],avatar=avatar_url(row['user_id'],row.get('avatar_hash')),body=row['body'],sent_at=row['sent_at'],
                 has_spoiler=bool(row['has_spoiler']),
@@ -481,20 +498,31 @@ def mount_clubs(app,connect,storage,current):
     @app.post('/v1/clubs/{c}/stages/{identifier}/messages')
     def post(c:uuid.UUID,identifier:uuid.UUID,body:Message,user=Depends(current)):
         with connect() as db:
-            r,_=discussion(db,c,identifier,user['id'])
-            if not r['opened']:raise HTTPException(403,'A discussão ainda não abriu.')
+            r,role=discussion(db,c,identifier,user['id'])
+            if not r['opened'] and role['role']!='admin':raise HTTPException(403,'A conversa está bloqueada ou ainda não abriu.')
             if db.execute('SELECT count(*) n FROM public.viblio_club_messages m JOIN public.viblio_club_stages s ON s.id=m.stage_id JOIN public.viblio_club_rounds r ON r.id=s.round_id WHERE r.club_id=%s',(c,)).fetchone()['n']>=10000:raise HTTPException(409,'Limite de mensagens deste clube atingido.')
             if body.reply_to_id is not None and not db.execute('SELECT 1 FROM public.viblio_club_messages WHERE id=%s AND stage_id=%s',(body.reply_to_id,identifier)).fetchone():raise HTTPException(422,'Mensagem respondida não encontrada nesta etapa.')
             created=db.execute('INSERT INTO public.viblio_club_messages(stage_id,user_id,body,reply_to_id,has_spoiler) VALUES (%s,%s,%s,%s,%s) RETURNING id',(identifier,user['id'],body.body,body.reply_to_id,body.has_spoiler)).fetchone()
             mark_stage_read(db,identifier,user['id'],created['id'])
         events.publish(c,identifier)
         return dict(ok=True,id=created['id'])
+    @app.delete('/v1/clubs/{c}/stages/{identifier}/messages')
+    def clear_stage_messages(c:uuid.UUID,identifier:uuid.UUID,user=Depends(current)):
+        with connect() as db:
+            access(db,c,user['id'],True)
+            r=db.execute('SELECT s.id,r.state FROM public.viblio_club_stages s JOIN public.viblio_club_rounds r ON r.id=s.round_id WHERE s.id=%s AND r.club_id=%s',(identifier,c)).fetchone()
+            if not r:raise HTTPException(404,'Etapa não encontrada.')
+            if r['state']!='reading':raise HTTPException(409,'Não é possível limpar mensagens de uma leitura encerrada.')
+            deleted=db.execute('DELETE FROM public.viblio_club_messages WHERE stage_id=%s',(identifier,)).rowcount
+            db.execute('DELETE FROM public.viblio_club_stage_reads WHERE stage_id=%s',(identifier,))
+        events.publish(c,identifier)
+        return dict(ok=True,deleted=deleted)
     @app.put('/v1/clubs/{c}/stages/{identifier}/messages/{message}/reaction')
     def set_message_reaction(c:uuid.UUID,identifier:uuid.UUID,message:int,body:MessageReaction,user=Depends(current)):
         if not 1<=message<2**63:raise HTTPException(422,'Mensagem inválida.')
         with connect() as db:
-            r,_=discussion(db,c,identifier,user['id'])
-            if not r['opened']:raise HTTPException(403,'A discussão ainda não abriu.')
+            r,role=discussion(db,c,identifier,user['id'])
+            if not r['opened'] and role['role']!='admin':raise HTTPException(403,'A conversa está bloqueada ou ainda não abriu.')
             if not db.execute('SELECT 1 FROM public.viblio_club_messages WHERE id=%s AND stage_id=%s',(message,identifier)).fetchone():
                 raise HTTPException(404,'Mensagem não encontrada.')
             db.execute('''INSERT INTO public.viblio_club_message_reactions(message_id,user_id,reaction)
@@ -506,8 +534,8 @@ def mount_clubs(app,connect,storage,current):
     def clear_message_reaction(c:uuid.UUID,identifier:uuid.UUID,message:int,user=Depends(current)):
         if not 1<=message<2**63:raise HTTPException(422,'Mensagem inválida.')
         with connect() as db:
-            r,_=discussion(db,c,identifier,user['id'])
-            if not r['opened']:raise HTTPException(403,'A discussão ainda não abriu.')
+            r,role=discussion(db,c,identifier,user['id'])
+            if not r['opened'] and role['role']!='admin':raise HTTPException(403,'A conversa está bloqueada ou ainda não abriu.')
             if not db.execute('SELECT 1 FROM public.viblio_club_messages WHERE id=%s AND stage_id=%s',(message,identifier)).fetchone():
                 raise HTTPException(404,'Mensagem não encontrada.')
             db.execute('DELETE FROM public.viblio_club_message_reactions WHERE message_id=%s AND user_id=%s',(message,user['id']))
@@ -518,7 +546,9 @@ def mount_clubs(app,connect,storage,current):
     def delete_message(c:uuid.UUID,identifier:uuid.UUID,message:int,user=Depends(current)):
         if not 1<=message<2**63:raise HTTPException(422,'Mensagem inválida.')
         with connect() as db:
-            _,role=discussion(db,c,identifier,user['id']);r=db.execute('SELECT user_id FROM public.viblio_club_messages WHERE id=%s AND stage_id=%s',(message,identifier)).fetchone()
+            st,role=discussion(db,c,identifier,user['id'])
+            if not st['opened'] and role['role']!='admin':raise HTTPException(403,'A conversa está bloqueada ou ainda não abriu.')
+            r=db.execute('SELECT user_id FROM public.viblio_club_messages WHERE id=%s AND stage_id=%s',(message,identifier)).fetchone()
             if not r or r['user_id']!=user['id'] and role['role']!='admin':raise HTTPException(403,'Você não pode apagar esta mensagem.')
             db.execute('DELETE FROM public.viblio_club_messages WHERE id=%s',(message,))
         events.publish(c,identifier)
@@ -598,7 +628,7 @@ def mount_clubs(app,connect,storage,current):
                 timeline AS (
                 SELECT concat('e:',e.id) key,e.created_at at,e.user_id,e.kind,e.data,NULL::uuid stage_id FROM public.viblio_club_events e WHERE e.round_id=%s
                 UNION ALL SELECT concat('m:',m.id),m.sent_at,m.user_id,'comment',jsonb_build_object('body',CASE WHEN coalesce(m.has_spoiler,false) THEN '' ELSE m.body END,'has_spoiler',coalesce(m.has_spoiler,false),'page_limit',s.page_limit),s.id
-                FROM public.viblio_club_messages m JOIN public.viblio_club_stages s ON s.id=m.stage_id WHERE s.round_id=%s AND (s.is_open OR s.discuss_at<=now())
+                FROM public.viblio_club_messages m JOIN public.viblio_club_stages s ON s.id=m.stage_id WHERE s.round_id=%s AND NOT s.is_locked AND (s.is_open OR s.discuss_at<=now())
                 UNION ALL SELECT concat('a:',a.id),a.occurred_at,a.user_id,a.kind,a.data,NULL::uuid
                 FROM round_act a JOIN matched_books mb ON mb.user_id=a.user_id AND mb.book_id=a.book_id)
                 SELECT t.*,u.username,u.avatar_hash FROM timeline t JOIN public.viblio_club_members member ON member.user_id=t.user_id AND member.club_id=%s AND member.status='active'

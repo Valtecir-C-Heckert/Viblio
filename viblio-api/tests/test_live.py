@@ -149,3 +149,18 @@ def test_stream_closes_when_stage_is_deleted(api):
             assert event(lines)=='revoked'
             assert client.get(base+'/messages',headers=headers(b)).status_code==404
 
+
+def test_stream_lock_revokes_member_but_keeps_admin_connected(api):
+    a,b,c,group,stage=reading(api);base=f'/v1/clubs/{group}/stages/{stage}'
+    with live_server(api.app) as client:
+        with client.stream('GET',base+'/events',headers=headers(b)) as member_resp, \
+             client.stream('GET',base+'/events',headers=headers(a)) as admin_resp:
+            m_lines=member_resp.iter_lines();assert event(m_lines)=='ready'
+            a_lines=admin_resp.iter_lines();assert event(a_lines)=='ready'
+            call(api,a,base+'/lock',{'locked':True},'PATCH')
+            assert event(m_lines)=='revoked'
+            assert event(a_lines)=='changed'
+            assert client.get(base+'/events',headers=headers(b)).status_code==403
+            assert client.get(base+'/messages',headers=headers(a)).status_code==200
+
+

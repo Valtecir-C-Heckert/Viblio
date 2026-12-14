@@ -229,7 +229,7 @@ def mount_activity(app,connect,current):
                    AND NOT EXISTS (SELECT 1 FROM public.viblio_club_votes v WHERE v.round_id=r.id AND v.user_id=%s)) open_votes,
                 (SELECT count(*) FROM public.viblio_club_members cm
                  JOIN LATERAL (SELECT * FROM public.viblio_club_rounds WHERE club_id=cm.club_id ORDER BY created_at DESC LIMIT 1) r ON true
-                 JOIN public.viblio_club_stages s ON s.round_id=r.id AND (s.is_open OR s.discuss_at<=now())
+                 JOIN public.viblio_club_stages s ON s.round_id=r.id AND NOT s.is_locked AND (s.is_open OR s.discuss_at<=now())
                  JOIN public.viblio_club_messages msg ON msg.stage_id=s.id AND msg.user_id<>%s
                  LEFT JOIN public.viblio_club_stage_reads sr ON sr.stage_id=s.id AND sr.user_id=%s
                  WHERE cm.user_id=%s AND cm.status='active' AND msg.id>coalesce(sr.last_read_message_id,0)) unread_messages''',

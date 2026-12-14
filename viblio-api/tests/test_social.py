@@ -333,4 +333,60 @@ def test_social_summary_counts_invites_votes_and_unread_messages(api):
     assert summary_after['unread_messages']==0 and summary_after['total']==1
 
 
+def test_admin_stage_lock_early_access_and_clear_messages(api):
+    a,b=_direct_test_user(),_direct_test_user()
+    accept(api,a,b)
+    sa=snapshot();result(sync(api,a,sa))
+    cid=club(api,a,'Clube Bloqueio')
+    invite(api,a,b,cid)
+    prop=call(api,a,f'/v1/clubs/{cid}/proposals',{'book_id':'book'})['id']
+    call(api,a,f'/v1/clubs/{cid}/start',{'proposal_id':prop,'due_at':future(10)})
+    sid=call(api,a,f'/v1/clubs/{cid}/stages',{'page_limit':60,'discuss_at':future(5),'is_open':False})['id']
+
+    # Admin can enter and post in a future scheduled (not yet open) chat; normal member cannot see it.
+    pre=call(api,a,f'/v1/clubs/{cid}/stages/{sid}/messages',{'body':'Pergunta pronta do admin'})
+    admin_msgs=get(api,a,f'/v1/clubs/{cid}/stages/{sid}/messages')
+    assert admin_msgs['stage']['is_open'] is False and admin_msgs['stage']['is_locked'] is False
+    assert len(admin_msgs['items'])==1 and admin_msgs['items'][0]['id']==pre['id']
+    get(api,b,f'/v1/clubs/{cid}/stages/{sid}/messages',code=403)
+    call(api,b,f'/v1/clubs/{cid}/stages/{sid}/messages',{'body':'Tentativa'},code=403)
+    call(api,b,f"/v1/clubs/{cid}/stages/{sid}/messages/{pre['id']}/reaction",{'reaction':'fire'},'PUT',code=403)
+    assert get(api,b,f'/v1/clubs/{cid}/feed')['items'] and all(e['kind']!='comment' for e in get(api,b,f'/v1/clubs/{cid}/feed')['items'])
+    assert get(api,b,'/v1/social/summary')['unread_messages']==0
+    b_stage=get(api,b,f'/v1/clubs/{cid}')['stages'][0]
+    assert b_stage['is_open'] is False and b_stage['comments']==0 and b_stage['unread']==0
+
+    # Non-admin cannot lock/unlock or clear messages.
+    call(api,b,f'/v1/clubs/{cid}/stages/{sid}/lock',{'locked':False},'PATCH',code=403)
+    call(api,b,f'/v1/clubs/{cid}/stages/{sid}/messages',method='DELETE',code=403)
+
+    # Admin liberates the chat -> member sees prep message, unread count, and can reply.
+    unlocked=call(api,a,f'/v1/clubs/{cid}/stages/{sid}/lock',{'locked':False},'PATCH')
+    assert unlocked['stage']['is_open'] is True and unlocked['stage']['is_locked'] is False
+    assert get(api,b,'/v1/social/summary')['unread_messages']==1
+    b_msgs=get(api,b,f'/v1/clubs/{cid}/stages/{sid}/messages')
+    assert len(b_msgs['items'])==1 and b_msgs['items'][0]['body']=='Pergunta pronta do admin'
+    call(api,b,f'/v1/clubs/{cid}/stages/{sid}/messages',{'body':'Resposta do membro'})
+
+    # Admin locks the already-open chat -> member is immediately blocked (403) and feed hides comments, while admin retains access.
+    locked=call(api,a,f'/v1/clubs/{cid}/stages/{sid}/lock',{'locked':True},'PATCH')
+    assert locked['stage']['is_open'] is False and locked['stage']['is_locked'] is True
+    get(api,b,f'/v1/clubs/{cid}/stages/{sid}/messages',code=403)
+    call(api,b,f'/v1/clubs/{cid}/stages/{sid}/messages',{'body':'Bloqueado'},code=403)
+    assert all(e['kind']!='comment' for e in get(api,b,f'/v1/clubs/{cid}/feed')['items'])
+    call(api,a,f'/v1/clubs/{cid}/stages/{sid}/messages',{'body':'Aviso interno do admin'})
+    assert len(get(api,a,f'/v1/clubs/{cid}/stages/{sid}/messages')['items'])==3
+
+    # Admin clears all messages in this stage.
+    cleared=call(api,a,f'/v1/clubs/{cid}/stages/{sid}/messages',method='DELETE')
+    assert cleared['ok'] is True and cleared['deleted']==3
+    assert get(api,a,f'/v1/clubs/{cid}/stages/{sid}/messages')['items']==[]
+
+    # Completed round forbids locking or clearing stage messages.
+    call(api,a,f'/v1/clubs/{cid}/complete')
+    call(api,a,f'/v1/clubs/{cid}/stages/{sid}/lock',{'locked':False},'PATCH',code=409)
+    call(api,a,f'/v1/clubs/{cid}/stages/{sid}/messages',method='DELETE',code=409)
+
+
+
 

@@ -40,6 +40,8 @@ def prepare_database():
         db.execute(Path('migrations/017_feed_reactions.sql').read_text())
         db.execute(Path('migrations/018_club_comment_features.sql').read_text())
         db.execute(Path('migrations/019_avatars_and_club_reactions.sql').read_text())
+        db.execute(Path('migrations/020_club_stage_lock.sql').read_text())
+        db.execute(Path('migrations/020_club_stage_lock.sql').read_text())
         for _ in range(2):
             for statement in Path('migrations/006_cover_groups.sql').read_text().split(';'):
                 if statement.strip():db.execute(statement)

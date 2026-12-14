@@ -29,6 +29,7 @@ class ViblioActivity : Activity() {
     private lateinit var content: LinearLayout
     private var statistics:BooksPanel?=null
     private lateinit var navigation:LinearLayout
+    private lateinit var headerDock:FrameLayout
     private lateinit var composerDock:FrameLayout
     private lateinit var search:SearchPanel
     private lateinit var account:AccountPanel
@@ -532,6 +533,8 @@ class ViblioActivity : Activity() {
         }
         val host=ui.column()
         root.addView(host,FrameLayout.LayoutParams(-1,-1))
+        headerDock=FrameLayout(this).apply { visibility=android.view.View.GONE }
+        host.addView(headerDock,LinearLayout.LayoutParams(-1,-2))
         host.addView(scrollHost,LinearLayout.LayoutParams(-1,0,1f))
         composerDock=FrameLayout(this).apply { visibility=android.view.View.GONE }
         host.addView(composerDock,LinearLayout.LayoutParams(-1,-2))
@@ -603,6 +606,7 @@ class ViblioActivity : Activity() {
             else open()
         }
     private fun makeFriends()=br.com.viblio.ui.SocialPanel(this,ui,accounts){if(tab=="friends")render()}.apply {
+        headerDock=this@ViblioActivity.headerDock
         composerDock=this@ViblioActivity.composerDock
         onBackdrop={if(tab=="friends" && !needsLogin())applyBackground(displayTheme)}
         ownBooksProvider={ if(::library.isInitialized) library.repository.books() else emptyList() }
@@ -788,6 +792,8 @@ class ViblioActivity : Activity() {
         updateReadingTheme()
         content.setPadding(ui.dp(20),ui.dp(12),ui.dp(20),ui.dp(24))
         content.removeAllViews()
+        headerDock.removeAllViews()
+        headerDock.visibility=android.view.View.GONE
         composerDock.removeAllViews()
         composerDock.visibility=android.view.View.GONE
         if(needsLogin()){

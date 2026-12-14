@@ -26,6 +26,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
     var onClubProgressPauseDraft:((String)->Unit)?=null
     var onClubProgressResumeDraft:((String)->Unit)?=null
     var onClubProgressSaved:((ClubBookDescriptor,Int,Long?)->Unit)?=null
+    var headerDock:FrameLayout?=null
     var composerDock:FrameLayout?=null
     private val ui=DisplayUi(activity)
     private val cache=SocialCache(activity)
@@ -475,6 +476,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
         if(club!=null && stage!=null && !people){
             runCatching {renderDiscussionHeader(parent)}.onFailure {renderDiscussionFallback(parent,it)}
         }else {
+            headerDock?.let {it.removeAllViews();it.visibility=View.GONE}
             val header=ui.row().apply {gravity=Gravity.CENTER_VERTICAL};parent.addView(header,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(if(gallery && !people && club==null) 16 else 14)})
             if(people || club!=null)ui.icon(header,"back","Voltar",40){back()}.apply {layoutParams=LinearLayout.LayoutParams(ui.dp(40),ui.dp(40)).apply {marginEnd=ui.dp(4)}}
             if(gallery && !people && club!=null){
@@ -605,6 +607,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
         return "${t::class.java.simpleName}$msg$where"
     }
     private fun renderDiscussionFallback(parent:LinearLayout,t:Throwable){
+        headerDock?.let {it.removeAllViews();it.visibility=View.GONE}
         composerDock?.let {it.removeAllViews();it.visibility=View.GONE}
         val box=ui.column().apply {setPadding(ui.dp(14),ui.dp(14),ui.dp(14),ui.dp(14));background=ui.outlined(ui.surface,ui.lineColor,0)}
         parent.addView(box,LinearLayout.LayoutParams(-1,-2).apply {topMargin=ui.dp(8);bottomMargin=ui.dp(12)})
@@ -617,9 +620,29 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
         val cover=selected?.s("cover").orEmpty()
         val stages=data.list("stages",20)
         val stageIndex=(stages.indexOfFirst {it.s("id")==stage}.takeIf {it>=0} ?: 0)+1
-        if(isGalleryMode()){
-            val header=ui.row().apply {gravity=Gravity.CENTER_VERTICAL;setPadding(0,0,0,ui.dp(10))}
-            parent.addView(header,LinearLayout.LayoutParams(-1,-2))
+        val isOpen=stageInfo.y("is_open")
+        val isLocked=stageInfo.y("is_locked")
+        val roundState=stageInfo.s("round_state").ifBlank {data.o("round").s("state")}
+        val showAdminMenu=ClubChatPolicy.showChatOptionsButton(data.s("role"),roundState)
+        val gallery=isGalleryMode()
+        val dock=headerDock
+        val target:LinearLayout=if(dock!=null){
+            dock.removeAllViews()
+            val wrap=ui.column().apply {
+                setBackgroundColor(alphaColor(ui.background,if(gallery) 240 else 248))
+            }
+            dock.addView(wrap,FrameLayout.LayoutParams(-1,-2))
+            dock.visibility=View.VISIBLE
+            wrap
+        }else parent
+
+        if(gallery){
+            val header=ui.row().apply {
+                gravity=Gravity.CENTER_VERTICAL
+                if(dock!=null) setPadding(ui.dp(16),ui.dp(10),ui.dp(16),ui.dp(10))
+                else setPadding(0,0,0,ui.dp(10))
+            }
+            target.addView(header,LinearLayout.LayoutParams(-1,-2))
             ui.icon(header,"back","Voltar",38){back()}.apply {
                 setPadding(ui.dp(8),ui.dp(8),ui.dp(8),ui.dp(8))
                 layoutParams=LinearLayout.LayoutParams(ui.dp(38),ui.dp(38)).apply {marginEnd=ui.dp(6)}
@@ -634,7 +657,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                 header.addView(mini,LinearLayout.LayoutParams(ui.dp(26),ui.dp(39)).apply {marginEnd=ui.dp(10)})
                 images?.bind(mini,cover)
             }
-            val meta=ui.column();header.addView(meta,LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=ui.dp(8)})
+            val meta=ui.column();header.addView(meta,LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=if(showAdminMenu) ui.dp(8) else 0})
             meta.addView(
                 gText(selected?.s("title")?.ifBlank {null} ?: data.s("name").ifBlank {"Conversa"},16f,ui.text,serif=true).apply {
                     maxLines=1;ellipsize=TextUtils.TruncateAt.END
@@ -642,41 +665,52 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                 LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(2)},
             )
             val baseSub=if(stageInfo.n("page_limit")>0)"Etapa $stageIndex · até pág. ${stageInfo.n("page_limit")}" else data.s("name")
-            val liveSuffix=if(stageInfo.y("is_open"))" · ● Ao vivo" else " · Encerrada"
+            val statusSuffix=ClubChatPolicy.stageStatusSuffix(isOpen,isLocked)
             meta.addView(
-                gText(baseSub+liveSuffix,10.5f,if(stageInfo.y("is_open"))ui.accent else ui.muted,medium=stageInfo.y("is_open")).apply {
+                gText(baseSub+statusSuffix,10.5f,if(isOpen)ui.accent else ui.muted,medium=isOpen).apply {
                     maxLines=1;ellipsize=TextUtils.TruncateAt.END
                 },
                 LinearLayout.LayoutParams(-1,-2),
             )
-            ui.icon(header,"more","Opções do clube",38){clubOptions()}.apply {
-                tag="club-options";background=ui.pillRipple(ui.gallerySurface(185),19,ui.galleryHairline(130))
-                setPadding(ui.dp(8),ui.dp(8),ui.dp(8),ui.dp(8))
-                layoutParams=LinearLayout.LayoutParams(ui.dp(38),ui.dp(38))
+            if(showAdminMenu){
+                ui.icon(header,"more","Opções da conversa",38){chatOptions()}.apply {
+                    tag="chat-options";background=ui.pillRipple(ui.gallerySurface(185),19,ui.galleryHairline(130))
+                    setPadding(ui.dp(8),ui.dp(8),ui.dp(8),ui.dp(8))
+                    layoutParams=LinearLayout.LayoutParams(ui.dp(38),ui.dp(38))
+                }
             }
-            parent.addView(View(activity).apply {setBackgroundColor(ui.galleryHairline(105))},LinearLayout.LayoutParams(-1,1).apply {bottomMargin=ui.dp(10)})
+            target.addView(View(activity).apply {setBackgroundColor(ui.galleryHairline(105))},LinearLayout.LayoutParams(-1,1).apply {if(dock==null) bottomMargin=ui.dp(10)})
             return
         }
         val header=ui.row().apply {
             gravity=Gravity.CENTER_VERTICAL
-            setPadding(ui.dp(4),ui.dp(4),ui.dp(4),ui.dp(6))
-            background=ui.outlined(alphaColor(ui.background,204),alphaColor(ui.lineColor,190),0)
+            if(dock!=null){
+                setPadding(ui.dp(14),ui.dp(8),ui.dp(14),ui.dp(8))
+            }else {
+                setPadding(ui.dp(4),ui.dp(4),ui.dp(4),ui.dp(6))
+                background=ui.outlined(alphaColor(ui.background,204),alphaColor(ui.lineColor,190),0)
+            }
         }
-        parent.addView(header,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(8)})
+        target.addView(header,LinearLayout.LayoutParams(-1,-2).apply {if(dock==null) bottomMargin=ui.dp(8)})
         ui.icon(header,"back","Voltar",40){back()}.apply {layoutParams=LinearLayout.LayoutParams(ui.dp(40),ui.dp(40)).apply {marginEnd=ui.dp(4)}}
         if(cover.isNotBlank()){
             val mini=ImageView(activity).apply {scaleType=ImageView.ScaleType.CENTER_CROP;background=ui.outlined(ui.activeSurface,ui.lineColor,0)}
             header.addView(mini,LinearLayout.LayoutParams(ui.dp(28),ui.dp(42)).apply {marginEnd=ui.dp(10)})
             images?.bind(mini,cover)
         }
-        val meta=ui.column();header.addView(meta,LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=ui.dp(6)})
+        val meta=ui.column();header.addView(meta,LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=if(showAdminMenu) ui.dp(6) else 0})
         title(meta,selected?.s("title")?.ifBlank {null} ?: data.s("name").ifBlank {"Conversa"},17).apply {maxLines=1;ellipsize=TextUtils.TruncateAt.END}
-        val limitLabel=if(stageInfo.n("page_limit")>0)"Etapa $stageIndex · até pág. ${stageInfo.n("page_limit")}" else data.s("name")
-        text(meta,limitLabel,11,ui.accent).apply {maxLines=1;ellipsize=TextUtils.TruncateAt.END}
-        ui.icon(header,"more","Opções do clube",44){clubOptions()}.apply {
-            tag="club-options";background=ui.outlined(ui.surface,ui.lineColor,0)
-            setPadding(ui.dp(10),ui.dp(10),ui.dp(10),ui.dp(10))
-            layoutParams=LinearLayout.LayoutParams(ui.dp(44),ui.dp(44)).apply {marginStart=ui.dp(6)}
+        val limitLabel=(if(stageInfo.n("page_limit")>0)"Etapa $stageIndex · até pág. ${stageInfo.n("page_limit")}" else data.s("name"))+ClubChatPolicy.stageStatusSuffix(isOpen,isLocked)
+        text(meta,limitLabel,11,if(isOpen) ui.accent else ui.muted).apply {maxLines=1;ellipsize=TextUtils.TruncateAt.END}
+        if(showAdminMenu){
+            ui.icon(header,"more","Opções da conversa",44){chatOptions()}.apply {
+                tag="chat-options";background=ui.outlined(ui.surface,ui.lineColor,0)
+                setPadding(ui.dp(10),ui.dp(10),ui.dp(10),ui.dp(10))
+                layoutParams=LinearLayout.LayoutParams(ui.dp(44),ui.dp(44)).apply {marginStart=ui.dp(6)}
+            }
+        }
+        if(dock!=null){
+            target.addView(View(activity).apply {setBackgroundColor(alphaColor(ui.lineColor,190))},LinearLayout.LayoutParams(-1,ui.dp(1).coerceAtLeast(1)))
         }
     }
     private fun picture(parent:LinearLayout,path:String,width:Int=55,height:Int=82,palette:DisplayUi=ui,marginEndDp:Int=12,roundedDp:Int=0):ImageView {
@@ -1425,6 +1459,64 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
             }
         }.setNegativeButton("Cancelar",null).create())
     }
+    private fun chatOptions(){
+        val sid=stage ?: return
+        val roundState=stageInfo.s("round_state").ifBlank {data.o("round").s("state")}
+        if(!ClubChatPolicy.showChatOptionsButton(data.s("role"),roundState)) return
+        val isOpen=stageInfo.y("is_open")
+        val choices=ClubChatPolicy.chatOptionLabels(isOpen)
+        val stageTitle=if(stageInfo.n("page_limit")>0) "Etapa · até pág. ${stageInfo.n("page_limit")}" else "Opções da conversa"
+        tracked(AlertDialog.Builder(activity).setTitle(stageTitle).setItems(choices.toTypedArray()){_,i->
+            when(choices[i]){
+                ClubChatPolicy.OPTION_LOCK -> mutate("/v1/clubs/$club/stages/$sid/lock","PATCH",JsonObject().apply {addProperty("locked",true)})
+                ClubChatPolicy.OPTION_UNLOCK -> mutate("/v1/clubs/$club/stages/$sid/lock","PATCH",JsonObject().apply {addProperty("locked",false)})
+                ClubChatPolicy.OPTION_EDIT_STAGE -> stageEditor(stageInfo)
+                ClubChatPolicy.OPTION_WHO_REACHED -> stageReachDialog()
+                ClubChatPolicy.OPTION_CLEAR_MESSAGES -> confirm("Apagar todas as mensagens desta etapa? Esta ação não pode ser desfeita."){
+                    mutate("/v1/clubs/$club/stages/$sid/messages","DELETE"){rows=emptyList();cursor=null;replyToId=null;replyToUser="";messageBefore=null}
+                }
+                ClubChatPolicy.OPTION_DELETE_STAGE -> {
+                    val prompt=if(rows.isNotEmpty() || stageInfo.n("comments")>0)"Excluir esta etapa e seus comentários?" else "Excluir esta etapa?"
+                    confirm(prompt){mutate("/v1/clubs/$club/stages/$sid","DELETE"){stopLive();stage=null;stageInfo=JsonObject();clubPage="home"}}
+                }
+            }
+        }.setNegativeButton("Cancelar",null).create())
+    }
+    private fun stageReachDialog(){
+        val limit=stageInfo.n("page_limit").coerceAtLeast(1L)
+        val activeMembers=data.list("members",100).filter {it.s("status")=="active"}.map {it.s("username") to it.n("page")}
+        val (reached,pending)=ClubChatPolicy.partitionStageProgress(activeMembers,limit)
+        val body=ui.column().apply {setPadding(ui.dp(20),ui.dp(10),ui.dp(20),ui.dp(8))}
+        text(body,"${reached.size} de ${activeMembers.size} chegaram à página $limit.",12,ui.muted).apply {
+            layoutParams=LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(10)}
+        }
+        if(reached.isNotEmpty()){
+            text(body,"CHEGARAM (${reached.size})",10,ui.accent,bold=true).apply {
+                letterSpacing=0.08f
+                layoutParams=LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(4)}
+            }
+            reached.forEach {m->
+                val lineRow=ui.row().apply {gravity=Gravity.CENTER_VERTICAL;setPadding(0,ui.dp(4),0,ui.dp(4))}
+                body.addView(lineRow,LinearLayout.LayoutParams(-1,-2))
+                text(lineRow,"✓ @${m.username}",13,ui.text).layoutParams=LinearLayout.LayoutParams(0,-2,1f)
+                text(lineRow,"pág. ${m.page}",12,ui.accent).layoutParams=LinearLayout.LayoutParams(-2,-2)
+            }
+        }
+        if(pending.isNotEmpty()){
+            text(body,"AINDA LENDO (${pending.size})",10,ui.muted,bold=true).apply {
+                letterSpacing=0.08f
+                layoutParams=LinearLayout.LayoutParams(-1,-2).apply {topMargin=if(reached.isNotEmpty()) ui.dp(10) else 0;bottomMargin=ui.dp(4)}
+            }
+            pending.forEach {m->
+                val lineRow=ui.row().apply {gravity=Gravity.CENTER_VERTICAL;setPadding(0,ui.dp(4),0,ui.dp(4))}
+                body.addView(lineRow,LinearLayout.LayoutParams(-1,-2))
+                text(lineRow,"@${m.username}",13,ui.muted).layoutParams=LinearLayout.LayoutParams(0,-2,1f)
+                text(lineRow,"pág. ${m.page} · faltam ${m.remainingPages}",11,ui.muted).layoutParams=LinearLayout.LayoutParams(-2,-2)
+            }
+        }
+        val scrollBox=ScrollView(activity).apply {addView(body)}
+        tracked(AlertDialog.Builder(activity).setTitle("Etapa · até pág. $limit").setView(scrollBox).setPositiveButton("Fechar",null).create())
+    }
     private fun scrollTop(){
         val context=Triple(club,clubPage,stage);val profile=identity
         activity.findViewById<ScrollView>(br.com.centralcasa.R.id.content_scroll)?.post {if(active && identity==profile && who()==profile && context==Triple(club,clubPage,stage))activity.findViewById<ScrollView>(br.com.centralcasa.R.id.content_scroll)?.scrollTo(0,0)}
@@ -1549,6 +1641,8 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
         val currentIdx=ClubFormatting.activeStageIndex(stages.map {it.y("is_open")})
         stages.forEachIndexed {index,s->
             val isOpen=s.y("is_open")
+            val isLocked=s.y("is_locked")
+            val canOpen=ClubChatPolicy.canEnterStage(data.s("role"),isOpen)
             val isCurrent=index==currentIdx
             val isPast=isOpen && index<currentIdx
             val reached=members.count {it.n("page")>=s.n("page_limit")}
@@ -1559,7 +1653,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                 val panel=stripeCard(root,"club-stage:${s.s("id")}",ui)
                 val topRow=ui.row().apply {gravity=Gravity.CENTER_VERTICAL};panel.addView(topRow,LinearLayout.LayoutParams(-1,-2))
                 text(topRow,"ETAPA ${index+1} · ATUAL",9,ui.accent).apply {letterSpacing=0.08f;layoutParams=LinearLayout.LayoutParams(0,-2,1f)}
-                text(topRow,if(isOpen)"Conversa aberta" else "Agendada",10,if(isOpen)ui.accent else ui.muted).layoutParams=LinearLayout.LayoutParams(-2,-2)
+                text(topRow,ClubChatPolicy.stageBadgeLabel(isOpen,isLocked,gallery=false),10,if(isOpen)ui.accent else ui.muted).layoutParams=LinearLayout.LayoutParams(-2,-2)
                 title(panel,"Até a página ${s.n("page_limit")}",22).apply {layoutParams=LinearLayout.LayoutParams(-1,-2).apply {topMargin=ui.dp(2);bottomMargin=ui.dp(4)}}
                 val meta=ui.row();panel.addView(meta,LinearLayout.LayoutParams(-1,-2))
                 text(meta,scheduleLabel,10,ui.muted).layoutParams=LinearLayout.LayoutParams(0,-2,1f)
@@ -1568,7 +1662,8 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                 val footer=ui.row().apply {gravity=Gravity.CENTER_VERTICAL};panel.addView(footer,LinearLayout.LayoutParams(-1,-2))
                 val stats=ClubFormatting.stageCommentsSummary(comments,unread)
                 text(footer,stats,11,if(unread>0)ui.accent else ui.muted).layoutParams=LinearLayout.LayoutParams(0,-2,1f)
-                action(footer,"Conversar →",primary=isOpen){openDiscussion(s)}.apply {isEnabled=isOpen && !busy;tag="club-discussion:${s.s("id")}"}
+                val ctaLabel=if(isOpen) "Conversar →" else "Abrir →"
+                action(footer,ctaLabel,primary=isOpen){openDiscussion(s)}.apply {isEnabled=canOpen && !busy;tag="club-discussion:${s.s("id")}"}
             }else if(isPast){
                 val rowCard=ui.row().apply {
                     tag="club-stage:${s.s("id")}";gravity=Gravity.CENTER_VERTICAL
@@ -1594,16 +1689,21 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                     tag="club-stage:${s.s("id")}";gravity=Gravity.CENTER_VERTICAL
                     setPadding(ui.dp(12),ui.dp(10),ui.dp(12),ui.dp(10))
                     background=ui.outlined(ui.background,ui.lineColor,0)
+                    if(canOpen){isFocusable=true;setOnClickListener {if(!busy)openDiscussion(s)}}
                 }
                 root.addView(rowCard,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(8)})
-                val lockIcon=ImageView(activity).apply {setImageDrawable(ui.symbol("lock",ui.muted,14))}
+                val lockIcon=ImageView(activity).apply {setImageDrawable(ui.symbol("lock",if(canOpen) ui.accent else ui.muted,14))}
                 rowCard.addView(lockIcon,LinearLayout.LayoutParams(ui.dp(16),ui.dp(16)).apply {marginEnd=ui.dp(10)})
                 val info=ui.column();rowCard.addView(info,LinearLayout.LayoutParams(0,-2,1f))
-                text(info,"Até pág. ${s.n("page_limit")}",13,ui.muted)
-                text(info,"$reached/${members.size} chegaram",10,ui.muted)
+                text(info,"Até pág. ${s.n("page_limit")}",13,if(canOpen) ui.text else ui.muted)
+                val statusMeta=if(isLocked) "Bloqueada · $reached/${members.size} chegaram" else "$reached/${members.size} chegaram"
+                text(info,statusMeta,10,ui.muted)
                 TextView(activity).apply {
-                    text=date(instant(s.s("discuss_at")),"dd/MM");textSize=11f;setTextColor(ui.muted)
-                    tag="club-discussion:${s.s("id")}";isEnabled=false
+                    text=if(canOpen) "Abrir →" else date(instant(s.s("discuss_at")),"dd/MM")
+                    textSize=11f;setTextColor(if(canOpen) ui.accent else ui.muted)
+                    if(canOpen) typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+                    tag="club-discussion:${s.s("id")}";isEnabled=canOpen && !busy;isFocusable=canOpen
+                    if(canOpen) setOnClickListener {if(!busy)openDiscussion(s)}
                     rowCard.addView(this,LinearLayout.LayoutParams(-2,-2))
                 }
             }
@@ -1818,6 +1918,8 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
         }else {
             stages.forEachIndexed {index,s->
                 val isOpen=s.y("is_open")
+                val isLocked=s.y("is_locked")
+                val canOpen=ClubChatPolicy.canEnterStage(data.s("role"),isOpen)
                 val isCurrent=index==currentIdx
                 val isPast=isOpen && index<currentIdx
                 val isLast=index==stages.lastIndex
@@ -1847,7 +1949,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                             override fun getOpacity()=PixelFormat.TRANSLUCENT
                         }
                     }
-                    if(!isCurrent && isPast){
+                    if(!isCurrent && (isPast || canOpen)){
                         isFocusable=true;setOnClickListener {if(!busy)openDiscussion(s)}
                     }
                 }
@@ -1900,7 +2002,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                         LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=ui.dp(8)},
                     )
                     headLine.addView(
-                        gText(if(isOpen)"● Aberta" else "Agendada",10.5f,if(isOpen)ui.accent else ui.muted,medium=isOpen),
+                        gText(ClubChatPolicy.stageBadgeLabel(isOpen,isLocked,gallery=true),10.5f,if(isOpen)ui.accent else ui.muted,medium=isOpen),
                         LinearLayout.LayoutParams(-2,-2),
                     )
                     val metaLine=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
@@ -1915,13 +2017,24 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                     )
                     val ctaRow=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
                     contentCol.addView(ctaRow,LinearLayout.LayoutParams(-1,-2))
+                    val ctaLabel=if(isOpen) "Conversar →" else "Abrir →"
+                    val ctaInk=when {
+                        isOpen -> ui.background
+                        canOpen -> ui.accent
+                        else -> ui.muted
+                    }
+                    val ctaBg=when {
+                        isOpen -> ui.pillRipple(ui.accent,20,darkRipple=true)
+                        canOpen -> ui.pillRipple(ui.activeSurface,20,ui.tint(ui.accent,120))
+                        else -> ui.pillShape(ui.activeSurface,20,hairline)
+                    }
                     ctaRow.addView(
-                        gText("Conversar →",12f,if(isOpen)ui.background else ui.muted,medium=true).apply {
+                        gText(ctaLabel,12f,ctaInk,medium=true).apply {
                             tag="club-discussion:${s.s("id")}"
-                            isEnabled=isOpen && !busy;isFocusable=isOpen
+                            isEnabled=canOpen && !busy;isFocusable=canOpen
                             setPadding(ui.dp(16),ui.dp(8),ui.dp(16),ui.dp(8))
-                            background=if(isOpen) ui.pillRipple(ui.accent,20,darkRipple=true) else ui.pillShape(ui.activeSurface,20,hairline)
-                            setOnClickListener {if(isOpen && !busy) openDiscussion(s)}
+                            background=ctaBg
+                            setOnClickListener {if(canOpen && !busy) openDiscussion(s)}
                         },
                         LinearLayout.LayoutParams(-2,-2),
                     )
@@ -1931,7 +2044,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                             gText(commentSummary,11.5f,if(unread>0)ui.accent else ui.muted,medium=unread>0).apply {
                                 fontFeatureSettings="tnum"
                                 setPadding(ui.dp(12),ui.dp(6),0,ui.dp(6))
-                                if(isOpen){
+                                if(canOpen){
                                     isFocusable=true
                                     setOnClickListener {if(!busy) openDiscussion(s)}
                                 }
@@ -1966,29 +2079,45 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
                         LinearLayout.LayoutParams(-2,-2),
                     )
                 }else {
-                    val wrap=ui.column().apply {alpha=0.62f}
+                    val wrap=ui.column().apply {alpha=if(canOpen) 0.9f else 0.62f}
                     contentCol.addView(wrap,LinearLayout.LayoutParams(-1,-2))
                     val topLine=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
                     wrap.addView(topLine,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(3)})
                     topLine.addView(
-                        gText("Até pág. ${s.n("page_limit")}",13.5f,ui.muted,medium=true),
+                        gText("Até pág. ${s.n("page_limit")}",13.5f,if(canOpen) ui.text else ui.muted,medium=true),
                         LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=ui.dp(8)},
                     )
                     topLine.addView(
-                        gText(date(discussMs,"dd/MM"),10.5f,ui.muted).apply {fontFeatureSettings="tnum"},
+                        gText(if(isLocked) "Bloqueada" else date(discussMs,"dd/MM"),10.5f,ui.muted).apply {fontFeatureSettings="tnum"},
                         LinearLayout.LayoutParams(-2,-2).apply {marginEnd=ui.dp(6)},
                     )
                     topLine.addView(
                         ImageView(activity).apply {
-                            tag="club-discussion:${s.s("id")}";isEnabled=false
-                            setImageDrawable(ui.symbol("lock",ui.muted,13))
+                            setImageDrawable(ui.symbol("lock",if(canOpen) ui.accent else ui.muted,13))
                         },
                         LinearLayout.LayoutParams(ui.dp(14),ui.dp(14)),
                     )
-                    wrap.addView(
+                    val subLine=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
+                    wrap.addView(subLine,LinearLayout.LayoutParams(-1,-2))
+                    subLine.addView(
                         gText("$reached/${members.size} chegaram",11f,ui.muted).apply {fontFeatureSettings="tnum"},
-                        LinearLayout.LayoutParams(-1,-2),
+                        LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=ui.dp(8)},
                     )
+                    if(canOpen){
+                        subLine.addView(
+                            gText("Abrir →",11.5f,ui.accent,medium=true).apply {
+                                tag="club-discussion:${s.s("id")}";isEnabled=!busy;isFocusable=true
+                                setPadding(ui.dp(8),ui.dp(2),0,ui.dp(2))
+                                setOnClickListener {if(!busy)openDiscussion(s)}
+                            },
+                            LinearLayout.LayoutParams(-2,-2),
+                        )
+                    }else {
+                        subLine.addView(
+                            View(activity).apply {tag="club-discussion:${s.s("id")}";isEnabled=false},
+                            LinearLayout.LayoutParams(1,1),
+                        )
+                    }
                 }
             }
         }
@@ -2401,8 +2530,10 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
         val oldId=old?.let { id(it.s("id")) ?: return }
         val builder=AlertDialog.Builder(activity).setTitle(if(old==null)"Nova etapa" else "Ajustar etapa").setView(body).setPositiveButton("Salvar",null).setNegativeButton("Cancelar",null)
         if(old!=null && oldId!=null){
-            val prompt=if(old.n("comments")>0)"Excluir esta etapa e seus comentários?" else "Excluir esta etapa?"
-            builder.setNeutralButton("Excluir"){_,_->confirm(prompt){mutate("/v1/clubs/$club/stages/$oldId","DELETE")}}
+            val prompt=if(old.n("comments")>0 || (stage==oldId && rows.isNotEmpty()))"Excluir esta etapa e seus comentários?" else "Excluir esta etapa?"
+            builder.setNeutralButton("Excluir"){_,_->confirm(prompt){mutate("/v1/clubs/$club/stages/$oldId","DELETE"){
+                if(stage==oldId){stopLive();stage=null;stageInfo=JsonObject();clubPage="home"}
+            }}}
         }
         val dialog=builder.create()
         dialog.setOnShowListener {
@@ -2425,9 +2556,10 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
     }
     private var composer:EditText?=null
     private var sendComment:TextView?=null
+    private fun canUseDiscussion():Boolean=ClubChatPolicy.canPostInStage(data.s("role"),stageInfo.y("is_open"))
     private fun updateReplyBanner(){
         val id=replyToId
-        replyBanner?.visibility=if(id!=null && stageInfo.y("is_open"))View.VISIBLE else View.GONE
+        replyBanner?.visibility=if(id!=null && canUseDiscussion())View.VISIBLE else View.GONE
         replyBannerLabel?.text=if(id!=null)"Respondendo a @$replyToUser" else ""
     }
     private fun updateSpoilerComposerStyle(){
@@ -2446,13 +2578,19 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
             }
             contentDescription=if(on)"Spoiler ativado" else "Marcar comentário como spoiler"
         }
-        composer?.hint=if(on)"Comentário com spoiler" else "Escreva seu comentário"
+        val lockedAdmin=!stageInfo.y("is_open") && ClubChatPolicy.isAdmin(data.s("role"))
+        composer?.hint=when {
+            on -> "Comentário com spoiler"
+            lockedAdmin -> "Escreva antes de liberar"
+            else -> "Escreva seu comentário"
+        }
     }
     private fun discussionControls(){
-        val open=loaded && !busy && stageInfo.y("is_open")
-        composer?.isEnabled=open
-        composerSpoilerBtn?.isEnabled=open
-        val canSend=open && draft.isNotBlank()
+        val allowed=loaded && !busy && canUseDiscussion()
+        composer?.isEnabled=allowed
+        composerSpoilerBtn?.isEnabled=allowed
+        composerSpoilerBtn?.visibility=if(canUseDiscussion()) View.VISIBLE else View.GONE
+        val canSend=allowed && draft.isNotBlank()
         sendComment?.isEnabled=canSend
         sendComment?.alpha=if(canSend) 1f else 0.45f
         liveStatus?.text=error
@@ -2469,7 +2607,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
     }
     private fun validDiscussion(epoch:Int,profile:String,path:String)=active && !closed && epoch==liveEpoch && identity==profile && who()==profile && path=="/v1/clubs/$club/stages/$stage/events" && messageBefore==null
     private fun startLive(){
-        if(!active || closed || stage==null || messageBefore!=null || !stageInfo.y("is_open") || tab!="clubs" || people)return
+        if(!active || closed || stage==null || messageBefore!=null || !canUseDiscussion() || tab!="clubs" || people)return
         val path="/v1/clubs/$club/stages/$stage/events"
         if(liveTag!=null)return
         val client=api ?: return;val tag=DiscussionConnection();liveTag=tag;livePath=path
@@ -2478,7 +2616,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
             val result=runCatching {client.discussionEvents(path,tag){event->handler.post {
                 if(!validDiscussion(epoch,profile,path))return@post
                 if(event=="revoked"){
-                    stopLive();rows=emptyList();stageInfo.addProperty("is_open",false);error="Discussão indisponível para esta conta.";changed()
+                    stopLive();rows=emptyList();stageInfo.addProperty("is_open",false);stageInfo.addProperty("is_locked",true);error="Conversa bloqueada ou indisponível para esta conta.";changed()
                 }else {liveRetry=1000;eventsSeen++;handler.removeCallbacks(liveRefresh);handler.postDelayed(liveRefresh,250)}
             }}}
             handler.post {
@@ -2502,7 +2640,11 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
             if(!validDiscussion(epoch,profile,path))return@post
             messagesFetching=false
             result.fold({response->
+                val prevOpen=stageInfo.y("is_open");val prevLocked=stageInfo.y("is_locked");val prevLimit=stageInfo.n("page_limit")
                 rows=response.list("items",40);cursor=response.s("next_cursor").ifBlank {null};if(response.has("stage"))stageInfo=response.o("stage");eventsApplied=seen;error=""
+                if(prevOpen!=stageInfo.y("is_open") || prevLocked!=stageInfo.y("is_locked") || prevLimit!=stageInfo.n("page_limit")){
+                    changed();return@fold
+                }
                 messageList?.let {list->runCatching {renderMessages(list)}.onFailure {error=safeErrorSummary(it)}};discussionControls();startLive()
                 if(eventsSeen>eventsApplied){handler.removeCallbacks(liveRefresh);handler.postDelayed(liveRefresh,300)}
             },{failure->
@@ -2520,15 +2662,34 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
         val gallery=isGalleryMode()
         val barBg=alphaColor(ui.background,212)
         val borderColor=if(gallery) ui.galleryHairline(115) else alphaColor(ui.lineColor,196)
-        if(!gallery){
+        val isOpen=stageInfo.y("is_open")
+        val isLocked=stageInfo.y("is_locked")
+        val isAdmin=ClubChatPolicy.isAdmin(data.s("role"))
+        if(!isOpen && isAdmin){
+            val notice=ui.row().apply {
+                tag="chat-locked-banner"
+                gravity=Gravity.CENTER_VERTICAL
+                setPadding(ui.dp(12),ui.dp(8),ui.dp(12),ui.dp(8))
+                background=if(gallery) ui.pillShape(alphaColor(ui.surface,225),12,ui.tint(ui.accent,105)) else ui.outlined(barBg,ui.tint(ui.accent,120),0)
+            }
+            parent.addView(notice,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(10)})
+            val lockImg=ImageView(activity).apply {setImageDrawable(ui.symbol("lock",ui.accent,14))}
+            notice.addView(lockImg,LinearLayout.LayoutParams(ui.dp(14),ui.dp(14)).apply {marginEnd=ui.dp(8)})
+            val noticeMsg=if(isLocked) "Conversa bloqueada para membros" else "Agendada · só admins podem entrar"
+            text(notice,noticeMsg,11,ui.accent,bold=true).layoutParams=LinearLayout.LayoutParams(0,-2,1f)
+        }else if(!gallery){
             val context=ui.row().apply {
                 gravity=Gravity.CENTER_VERTICAL
                 setPadding(ui.dp(12),ui.dp(8),ui.dp(12),ui.dp(8))
                 background=ui.outlined(barBg,borderColor,0)
             }
             parent.addView(context,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=ui.dp(10)})
-            val liveLabel=if(stageInfo.y("is_open"))"● Conversa aberta · Ao vivo" else "Conversa encerrada"
-            text(context,liveLabel,10,if(stageInfo.y("is_open"))ui.accent else ui.muted,bold=true).layoutParams=LinearLayout.LayoutParams(0,-2,1f)
+            val liveLabel=when {
+                isOpen -> "● Conversa aberta · Ao vivo"
+                isLocked -> "Conversa bloqueada"
+                else -> "Conversa agendada"
+            }
+            text(context,liveLabel,10,if(isOpen)ui.accent else ui.muted,bold=true).layoutParams=LinearLayout.LayoutParams(0,-2,1f)
             text(context,date(instant(stageInfo.s("discuss_at")),"dd/MM · HH'h'mm"),10,ui.muted).apply {gravity=Gravity.END;layoutParams=LinearLayout.LayoutParams(-2,-2)}
         }
 
@@ -2600,7 +2761,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
             imeOptions=android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
             filters=arrayOf(InputFilter.LengthFilter(2000))
             tag="club-message"
-            isEnabled=stageInfo.y("is_open")
+            isEnabled=canUseDiscussion()
             background=null
             setPadding(ui.dp(if(gallery) 14 else 10),ui.dp(9),ui.dp(4),ui.dp(9))
             minHeight=ui.dp(40)
@@ -2618,7 +2779,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
             scaleType=ImageView.ScaleType.CENTER_INSIDE
             setPadding(ui.dp(6),ui.dp(6),ui.dp(6),ui.dp(6))
             isFocusable=true
-            visibility=if(stageInfo.y("is_open")) View.VISIBLE else View.GONE
+            visibility=if(canUseDiscussion()) View.VISIBLE else View.GONE
             setOnClickListener {
                 if(!isEnabled)return@setOnClickListener
                 composerSpoiler=!composerSpoiler
@@ -2922,7 +3083,7 @@ class SocialPanel(private val activity:Activity,private val baseUi:DisplayUi,pri
             val isWholeSpoiler=m.y("has_spoiler")
             val isRevealed=msgId in revealedSpoilers
             val replyHidden=replyTo.y("has_spoiler")
-            val stageOpen=stageInfo.y("is_open")
+            val stageOpen=canUseDiscussion()
             val canDelete=m.y("can_delete")
             val currentMine=m.o("reactions").s("mine").takeIf {it in FeedGrouping.CLUB_REACTION_ORDER}
 
