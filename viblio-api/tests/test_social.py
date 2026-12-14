@@ -340,6 +340,7 @@ def test_admin_stage_lock_early_access_and_clear_messages(api):
     cid=club(api,a,'Clube Bloqueio')
     invite(api,a,b,cid)
     prop=call(api,a,f'/v1/clubs/{cid}/proposals',{'book_id':'book'})['id']
+    call(api,a,f'/v1/clubs/{cid}/vote',{'proposal_id':prop})
     call(api,a,f'/v1/clubs/{cid}/start',{'proposal_id':prop,'due_at':future(10)})
     sid=call(api,a,f'/v1/clubs/{cid}/stages',{'page_limit':60,'discuss_at':future(5),'is_open':False})['id']
 
